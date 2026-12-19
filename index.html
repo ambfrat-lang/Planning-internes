@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f5f3ee">
+<meta name="theme-color" content="#f6f0ea">
 <title>Planning des internes</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
@@ -11,6 +11,9 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-title" content="Planning internes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
 
@@ -33,7 +36,7 @@ h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:650;letter-spacing:-.01e
 header.top{position:sticky;top:0;z-index:20;background:rgba(245,243,238,.86);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
 header.top .in{max-width:980px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px}
 .brand{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
-.logo{width:34px;height:34px;border-radius:10px;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-family:Fraunces;font-size:18px}
+.logo{width:34px;height:34px;border-radius:10px;display:block;object-fit:cover}
 .brand h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .me{display:flex;align-items:center;gap:8px}
 .avatar{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:12px;flex:none}
@@ -154,7 +157,7 @@ label.f{display:block;font-size:13px;font-weight:600;margin-bottom:5px;color:var
 .login{min-height:100vh;display:grid;place-items:center;padding:24px}
 .login .box{max-width:420px;text-align:center}
 .login h1{font-size:40px;line-height:1.05;margin:18px 0 10px}
-.login .logo{width:56px;height:56px;border-radius:16px;font-size:28px;margin:0 auto}
+.login .logo{width:72px;height:72px;border-radius:18px;margin:0 auto}
 #gbtn{display:flex;justify-content:center;margin-top:26px;min-height:44px}
 .spin{width:22px;height:22px;border:3px solid var(--line);border-top-color:var(--ink);border-radius:50%;animation:sp .8s linear infinite;margin:40px auto}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -293,6 +296,7 @@ details summary{cursor:pointer;padding:4px 0}
 .pc-G,.pc-SG,.pc-CG,.pc-BG{background:#3b78d8!important;color:#fff;font-weight:700}.pc-S{background:#e3a12f!important;color:#fff;font-weight:700}.pc-C{background:#2aa9b8!important;color:#fff}.pc-R{color:#777}.pc-A{background:#fbe4e2!important;color:#b3423c}.pc-O{background:#e6ecf4!important;color:#5b6b85}
 .pr-f{margin:8px 0 0;font-size:9px;color:#555}
 @media print{html,body.printing{background:#fff!important}body.printing>*:not(#printArea){display:none!important}body.printing #printArea{display:block}body.printing{background:#fff}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.pr-l tr{break-inside:avoid}}
+.inst{padding-left:20px;line-height:1.6}.btn.ico{width:38px;height:38px;padding:0;font-size:19px;display:grid;place-items:center}.btn.ico.turn{animation:tr 1s linear infinite}@keyframes tr{to{transform:rotate(360deg)}}.t-court{display:none}@media(max-width:520px){.top .me .chip{display:none}.top .me{gap:4px}.t-long{display:none}.t-court{display:inline}}.top .me{flex-wrap:wrap;justify-content:flex-end;gap:6px}
 </style>
 </head>
 <body>
@@ -1094,12 +1098,14 @@ async function api(action, data = {}) {
   if (DEMO) return Mock.call(action, data);
   // Jeton Google expiré (au bout d'1 h) : on repasse par la connexion ; les modifications non envoyées
   // sont gardées sur l'appareil et renvoyées automatiquement après reconnexion.
-  if (S.token && jwtExp(S.token) < Date.now() + 30000) {
+  if (!S.session && S.token && jwtExp(S.token) < Date.now() + 30000) {
     logout('Session expirée : reconnecte-toi. Tes dernières modifications seront envoyées automatiquement.');
     throw new Error('Session expirée');
   }
-  const r = await fetch(CONFIG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, data, token: S.token, invite: invitation() }) });
+  const r = await fetch(CONFIG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, data, session: S.session || undefined, token: S.session ? undefined : S.token, invite: invitation() }) });
   const j = await r.json();
+  // Après la première connexion Google, le serveur donne une session longue (plusieurs mois) : plus besoin de se reconnecter.
+  if (j.session) { S.session = j.session; try { localStorage.setItem('pl_session', j.session); localStorage.removeItem('pl_token'); } catch (e) {} }
   if (!j.ok) {
     if (/^AUTH:/.test(j.error)) { logout(j.error.replace(/^AUTH:\s*/, '')); }
     throw new Error(j.error.replace(/^AUTH:\s*/, ''));
@@ -1181,6 +1187,27 @@ const Mock = (() => {
   return { call };
 })();
 
+/* ---------------- Appli installée (écran d'accueil) + mise à jour ---------------- */
+const estInstallee = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+let evtInstall = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); evtInstall = e; });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+async function actualiser() {
+  const b = $('#maj'); if (b) { b.disabled = true; b.classList.add('turn'); }
+  try { if (typeof aEnvoyer === "function" && aEnvoyer()) { clearTimeout(saveTimer); await doSave(); } } catch (e) {}
+  try { const r = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (r) await r.update(); } catch (e) {}
+  location.reload();
+}
+function installer() {
+  if (evtInstall) { evtInstall.prompt(); evtInstall.userChoice.finally(() => { evtInstall = null; }); return; }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  modal(`<h2 style="font-size:20px">Installer l'appli</h2>
+    ${ios ? `<ol class="inst"><li>Ouvre cette page dans <b>Safari</b>.</li><li>Touche le bouton <b>Partager</b> (carré avec une flèche vers le haut).</li><li>Choisis <b>« Sur l'écran d'accueil »</b>, puis <b>Ajouter</b>.</li></ol>`
+      : `<ol class="inst"><li>Ouvre le menu du navigateur <b>⋮</b>.</li><li>Choisis <b>« Installer l'application »</b> ou <b>« Ajouter à l'écran d'accueil »</b>.</li></ol>`}
+    <p class="muted small">L'appli s'ouvre ensuite comme une vraie appli. Tu te connectes une seule fois avec Google, puis tu restes connecté.</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn" data-close>OK</button></div>`);
+}
+
 /* ---------------- Connexion Google ---------------- */
 function jwtExp(t) { try { return JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000; } catch (e) { return 0; } }
 function invitation() { try { return localStorage.getItem('pl_invite') || ''; } catch (e) { return ''; } }
@@ -1190,13 +1217,15 @@ function invitation() { try { return localStorage.getItem('pl_invite') || ''; } 
 })();
 function start() {
   if (DEMO) return boot();
+  let ses = null; try { ses = localStorage.getItem('pl_session'); } catch (e) {}
+  if (ses) { S.session = ses; return boot(); }
   const t = localStorage.getItem('pl_token');
   if (t && jwtExp(t) > Date.now() + 60000) { S.token = t; return boot(); }
   showLogin();
 }
 function showLogin(msg) {
   $('#app').innerHTML = `<div class="login"><div class="box">
-    <div class="logo">P</div>
+    <img class="logo" src="icon-192.png" alt="">
     <h1>Planning<br>des internes</h1>
     <p class="muted">Gardes et salle · février → mai 2027.<br>Connecte-toi avec le compte Google que tu as communiqué.</p>
     ${msg ? `<div class="banner err">${esc(msg)}</div>` : ''}
@@ -1211,8 +1240,9 @@ function showLogin(msg) {
   };
   tryInit();
 }
-function logout(msg) {
-  localStorage.removeItem('pl_token'); S.token = null;
+function logout(msg, volontaire) {
+  if (volontaire && S.session && !DEMO) { try { fetch(CONFIG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'logout', session: S.session }) }); } catch (e) {} }
+  try { localStorage.removeItem('pl_token'); localStorage.removeItem('pl_session'); } catch (e) {} S.token = null; S.session = null;
   if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
   showLogin(msg);
 }
@@ -1225,7 +1255,7 @@ async function boot() {
     const reprise = restorePending();
     render();
     if (reprise) { toast('Modifications non envoyées récupérées — enregistrement…'); queueSave(); }
-  } catch (e) { if (S.token || DEMO) showLogin(e.message); }
+  } catch (e) { if (S.session || S.token || DEMO) showLogin(e.message); }
 }
 
 /* ---------------- Rendu ---------------- */
@@ -1234,16 +1264,20 @@ function render() {
   const tabs = [['dispo', 'Souhaits'], ['planning', 'Planning']].concat(S.planning ? [['echanges', 'Échanges']] : []).concat(isAdmin ? [['admin', 'Admin']] : []);
   $('#app').innerHTML = `
   <header class="top"><div class="in">
-    <div class="brand"><div class="logo">P</div><h1>${esc(S.config.titre || 'Planning')}</h1></div>
+    <div class="brand"><img class="logo" src="icon-192.png" alt=""><h1><span class="t-long">${esc(S.config.titre || 'Planning')}</span><span class="t-court">Planning</span></h1></div>
     <div class="me"><span class="chip">${isAdmin ? 'Admin' : 'Interne'}</span>
       <div class="avatar" style="background:${esc(S.me.couleur)}" title="${esc(S.me.email)}">${esc(initials(S.me.nom))}</div>
+      <button class="btn ghost sm ico" id="maj" title="Actualiser" aria-label="Actualiser les données et mettre à jour l'appli">↻</button>
+      ${estInstallee() ? '' : '<button class="btn ghost sm" id="inst">Installer</button>'}
       ${DEMO ? '' : '<button class="btn ghost sm" id="out">Quitter</button>'}</div>
   </div></header>
   <main class="wrap" id="view"></main>
   <nav class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'echanges' && echPourMoi().length ? `<span class="bdg">${echPourMoi().length}</span>` : ''}</button>`).join('')}</nav>`;
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); window.scrollTo(0, 0);
     if (S.tab === 'planning' || S.tab === 'echanges') Promise.all([api('echanges'), api('getPlanning')]).then(([e, p]) => { const ch = JSON.stringify(e) !== JSON.stringify(S.echanges) || JSON.stringify(p) !== JSON.stringify(S.planning); S.echanges = e; S.planning = p; if (ch && (S.tab === 'planning' || S.tab === 'echanges') && !document.querySelector('.modal')) render(); }).catch(() => {}); });
-  if ($('#out')) $('#out').onclick = () => logout();
+  if ($('#out')) $('#out').onclick = () => confirmModal('Se déconnecter de l\'appli sur cet appareil ? Il faudra se reconnecter avec Google.', () => logout('', true));
+  $('#maj').onclick = actualiser;
+  if ($('#inst')) $('#inst').onclick = installer;
   ({ dispo: renderDispo, planning: renderPlanning, echanges: renderEchanges, admin: renderAdmin })[S.tab]();
 }
 
@@ -1413,8 +1447,8 @@ async function doSave() {
 }
 // Retour sur l'appli (autre onglet, téléphone réveillé) : on recharge ses saisies pour ne pas travailler sur une version périmée.
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState !== 'visible' || DEMO || !S.me || !S.token) return;
-  if (aEnvoyer() || saving || document.querySelector('.modal') || jwtExp(S.token) < Date.now() + 30000) return;
+  if (document.visibilityState !== 'visible' || DEMO || !S.me || !(S.session || S.token)) return;
+  if (aEnvoyer() || saving || document.querySelector('.modal') || (!S.session && jwtExp(S.token) < Date.now() + 30000)) return;
   try {
     const d = await api('init');
     if (aEnvoyer() || saving || document.querySelector('.modal')) return;
