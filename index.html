@@ -1778,7 +1778,7 @@ function render() {
   <main class="wrap" id="view"></main>
   <nav class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'echanges' && echPourMoi().length ? `<span class="bdg">${echPourMoi().length}</span>` : ''}</button>`).join('')}</nav>`;
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); window.scrollTo(0, 0);
-    if (S.tab === 'planning' || S.tab === 'echanges') Promise.all([api('echanges'), api('getPlanning')]).then(([e, p]) => { const ch = JSON.stringify(e) !== JSON.stringify(S.echanges) || JSON.stringify(p) !== JSON.stringify(S.planning); S.echanges = e; S.planning = p; if (ch && (S.tab === 'planning' || S.tab === 'echanges') && !document.querySelector('.modal')) render(); }).catch(() => {}); });
+    if (S.tab === 'planning' || S.tab === 'echanges') Promise.all([api('echanges'), api('getPlanning')]).then(([e, p]) => { const ch = JSON.stringify(e) !== JSON.stringify(S.echanges) || JSON.stringify(p) !== JSON.stringify(S.planning); S.echanges = e; if (envoiJours) return; S.planning = p; if (ch && (S.tab === 'planning' || S.tab === 'echanges') && !document.querySelector('.modal')) render(); }).catch(() => {}); });
   if ($('#out')) $('#out').onclick = () => confirmModal('Se déconnecter de l\'appli sur cet appareil ? Il faudra se reconnecter avec Google.', () => logout('', true));
   $('#maj').onclick = actualiser;
   if ($('#inst')) $('#inst').onclick = installer;
@@ -2152,11 +2152,40 @@ function dayModal(j) {
       $('#sg', m).onclick = async () => {
         const data = { date: j.date, garde: $('#mg', m).value };
         if ($('#ms', m)) { data.salle = $('#ms', m).value; data.salleSemaine = $('#mw', m).checked; data.consult = [...m.querySelectorAll('#mc input:checked')].map(x => x.value); }
-        $('#sg', m).disabled = true;
-        try { S.planning = await api('adminSetJour', data); m.remove(); toast('Modification enregistrée'); render(); } catch (e) { toast(e.message); $('#sg', m).disabled = false; } }; });
+        m.remove(); enregistrerJour(data); }; });
 }
 
+/* Modifications manuelles de l'administrateur : affichées tout de suite, envoyées l'une après l'autre en arrière-plan
+   (le serveur met plusieurs secondes à réécrire le Google Sheet). */
+let joursEnAttente = [], envoiJours = false;
+function appliquerJour(p, d) {
+  if (!p || !p.jours) return;
+  const l = Engine.lundi(d.date), ven = Engine.addDays(l, 4);
+  p.jours.forEach(j => {
+    if (j.date === d.date) { j.garde = d.garde; if (d.consult) j.consult = d.consult.slice(); }
+    if ('salle' in d && j.salle != null && (d.salleSemaine ? j.date >= l && j.date <= ven : j.date === d.date)) j.salle = d.salle;
+  });
+}
+async function enregistrerJour(data) {
+  joursEnAttente.push(data); appliquerJour(S.planning, data); render(); toast('Enregistrement en cours…');
+  if (envoiJours) return;
+  envoiJours = true;
+  const echecs = []; let dernier = null;
+  while (joursEnAttente.length) {
+    const d = joursEnAttente[0];
+    try { dernier = await api('adminSetJour', d); } catch (e) { echecs.push(dlabel(d.date) + ' : ' + e.message); dernier = null; }
+    joursEnAttente.shift();
+  }
+  envoiJours = false;
+  if (!dernier) { try { dernier = await api('getPlanning'); } catch (e) {} }
+  if (dernier) { joursEnAttente.forEach(d => appliquerJour(dernier, d)); S.planning = dernier; if (S.tab === 'planning' || S.tab === 'echanges') render(); }
+  if (echecs.length) modal(`<h2 style="font-size:20px">Non enregistré</h2><p>${esc(echecs.join(' ; '))}</p><p class="small">Refais cette modification.</p><div class="row" style="justify-content:flex-end"><button class="btn" data-close>OK</button></div>`);
+  else toast('Modifications enregistrées');
+}
+window.addEventListener('beforeunload', e => { if (joursEnAttente.length) { e.preventDefault(); e.returnValue = ''; } });
+
 async function lancer(btn) {
+  if (envoiJours) { toast('Attends la fin de l\'enregistrement en cours'); return; }
   if (btn) { btn.disabled = true; btn.textContent = 'Calcul en cours… (environ 2 min)'; }
   try { S.planning = await genererPlanning(); try { S.echanges = await api('echanges'); } catch (e) {} toast('Planning calculé'); S.tab = 'planning'; render(); window.scrollTo(0, 0); }
   catch (e) { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = '▶ Lancer le planning'; } }
