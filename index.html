@@ -319,6 +319,12 @@ details summary{cursor:pointer;padding:4px 0}
 @media(max-width:375px){.top .btn.sm{padding-left:9px;padding-right:9px;font-size:12.5px}.top .brand h1{display:none}nav.tabs button{padding:9px 11px;font-size:14px}}
 .login .banner+.btn{margin-top:14px}
 .pv .pr{min-width:620px}.pv.land .pr{min-width:900px}.pv .prl .lg .lj,.pv .prl .lg .lt{display:table-cell}
+.imp h3{font-size:14px;margin:10px 0 4px}.imp .pnav{margin:0 0 4px;padding-bottom:4px}.imp .btn.lg{margin-top:8px}
+.pm td{height:31mm;vertical-align:top;padding:3px}.pm.pm6 td{height:26mm}.pm td.we{background:#eceff4}.pm td.pm-v{background:#fafafa;border-color:#ddd}.pm-d{text-align:left;font-size:11px;margin-bottom:2px}.pm-d b{font-size:13px}.pm-d small{color:#a61e4d;font-weight:700}
+.pm-l{display:flex;align-items:center;gap:3px;margin-top:2px}.pm-l small{flex:none;width:28px;text-align:left;font-size:9px;color:#555}.pm-l .li{border-radius:4px;padding:2px;font-size:11px;min-width:0;display:block;text-align:center;white-space:nowrap}.pm-u{border-radius:5px;padding:7px 2px;margin-top:6px;font-size:12px}
+.prm.prl .lg td{height:28px}.prm.prl .lg{font-size:12px}.prm+.prm{margin-top:24px}
+@media print{.prm{break-inside:avoid}.prm+.prm{break-before:page;margin-top:0}}
+@media(max-width:420px){nav.tabs.n5 button{padding:9px 9px;font-size:13.5px}}@media(max-width:375px){nav.tabs.n5 button{padding:9px 6px;font-size:12.5px}}@media(max-width:345px){nav.tabs.n5 button{padding:9px 4px;font-size:11.5px}}
 </style>
 </head>
 <body>
@@ -1765,7 +1771,7 @@ async function boot() {
 /* ---------------- Rendu ---------------- */
 function render() {
   const isAdmin = S.me.role === 'admin';
-  const tabs = [['dispo', 'Souhaits'], ['planning', 'Planning']].concat(S.planning ? [['echanges', 'Échanges']] : []).concat(isAdmin ? [['admin', 'Admin']] : []);
+  const tabs = [['dispo', 'Souhaits'], ['planning', 'Planning']].concat(S.planning ? [['echanges', 'Échanges'], ['imprimer', 'Imprimer']] : []).concat(isAdmin ? [['admin', 'Admin']] : []);
   $('#app').innerHTML = `
   <header class="top"><div class="in">
     <div class="brand"><img class="logo" src="icon-192.png" alt=""><h1><span class="t-long">${esc(S.config.titre || 'Planning')}</span><span class="t-court">Planning</span></h1></div>
@@ -1776,13 +1782,13 @@ function render() {
       ${DEMO ? '' : '<button class="btn ghost sm" id="out">Quitter</button>'}</div>
   </div></header>
   <main class="wrap" id="view"></main>
-  <nav class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'echanges' && echPourMoi().length ? `<span class="bdg">${echPourMoi().length}</span>` : ''}</button>`).join('')}</nav>`;
+  <nav class="tabs ${tabs.length > 4 ? 'n5' : ''}">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'echanges' && echPourMoi().length ? `<span class="bdg">${echPourMoi().length}</span>` : ''}</button>`).join('')}</nav>`;
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); window.scrollTo(0, 0);
-    if (S.tab === 'planning' || S.tab === 'echanges') Promise.all([api('echanges'), api('getPlanning')]).then(([e, p]) => { const ch = JSON.stringify(e) !== JSON.stringify(S.echanges) || JSON.stringify(p) !== JSON.stringify(S.planning); S.echanges = e; if (envoiJours) return; S.planning = p; if (ch && (S.tab === 'planning' || S.tab === 'echanges') && !document.querySelector('.modal')) render(); }).catch(() => {}); });
+    if (['planning', 'echanges', 'imprimer'].includes(S.tab)) Promise.all([api('echanges'), api('getPlanning')]).then(([e, p]) => { const ch = JSON.stringify(e) !== JSON.stringify(S.echanges) || JSON.stringify(p) !== JSON.stringify(S.planning); S.echanges = e; if (envoiJours) return; S.planning = p; if (ch && ['planning', 'echanges', 'imprimer'].includes(S.tab) && !document.querySelector('.modal')) render(); }).catch(() => {}); });
   if ($('#out')) $('#out').onclick = () => confirmModal('Se déconnecter de l\'appli sur cet appareil ? Il faudra se reconnecter avec Google.', () => logout('', true));
   $('#maj').onclick = actualiser;
   if ($('#inst')) $('#inst').onclick = installer;
-  ({ dispo: renderDispo, planning: renderPlanning, echanges: renderEchanges, admin: renderAdmin })[S.tab]();
+  ({ dispo: renderDispo, planning: renderPlanning, echanges: renderEchanges, imprimer: renderImprimer, admin: renderAdmin })[S.tab]();
 }
 
 function weeks() {
@@ -2047,12 +2053,12 @@ function semainesOff(p) { // { date: [emails en semaine entièrement libre, du l
     S.internes.forEach(i => { if (js.every((j, k) => ['A', 'O', 'L'].includes(j.codes[i.email]) || (k === 0 && j.codes[i.email] === 'R'))) js.forEach(j => (out[j.date] = out[j.date] || []).push(i.email)); }); });
   return out;
 }
-function listeTable(p) {
+function listeTable(p, jours = p.jours) {
   const off = semainesOff(p), F = Engine.feries(S.config);
   const nom = e => `<span class="li" style="--c:${esc(couleurDe(e))}">${esc(nomDe(e))}</span>`;
   const cel = (l, cls) => `<td class="${cls || ''}">${l.length ? `<div class="lc">${l.map(nom).join('')}</div>` : ''}</td>`;
   let mois = '';
-  return `<table class="lg"><thead><tr><th class="ld">Date</th><th class="lj">Jour</th><th class="lt">Type</th><th>Salle</th><th>Consult.</th><th>Garde</th><th>Semaine off</th></tr></thead><tbody>${p.jours.map(j => {
+  return `<table class="lg"><thead><tr><th class="ld">Date</th><th class="lj">Jour</th><th class="lt">Type</th><th>Salle</th><th>Consult.</th><th>Garde</th><th>Semaine off</th></tr></thead><tbody>${jours.map(j => {
     const m = j.date.slice(0, 7), w = Engine.dow(j.date), fe = F.includes(j.date), sep = m !== mois ? `<tr class="lm"><td colspan="5">${cap(MOIS_L[+m.slice(5) - 1])} ${m.slice(0, 4)}</td><td class="lj"></td><td class="lt"></td></tr>` : ''; mois = m;
     const type = fe ? 'Férié' : w === 0 ? 'Dimanche' : w === 6 ? 'Samedi' : 'Semaine';
     const garde = j.garde ? cel([j.garde]) : `<td><div class="lc"><span class="li ${estFac(j.date) ? 'lv' : 'lx'}">${estFac(j.date) ? 'Vacante' : 'Non pourvue'}</span></div></td>`;
@@ -2178,7 +2184,7 @@ async function enregistrerJour(data) {
   }
   envoiJours = false;
   if (!dernier) { try { dernier = await api('getPlanning'); } catch (e) {} }
-  if (dernier) { joursEnAttente.forEach(d => appliquerJour(dernier, d)); S.planning = dernier; if (S.tab === 'planning' || S.tab === 'echanges') render(); }
+  if (dernier) { joursEnAttente.forEach(d => appliquerJour(dernier, d)); S.planning = dernier; if (['planning', 'echanges', 'imprimer'].includes(S.tab)) render(); }
   if (echecs.length) modal(`<h2 style="font-size:20px">Non enregistré</h2><p>${esc(echecs.join(' ; '))}</p><p class="small">Refais cette modification.</p><div class="row" style="justify-content:flex-end"><button class="btn" data-close>OK</button></div>`);
   else toast('Modifications enregistrées');
 }
@@ -2592,19 +2598,25 @@ function irow(i) {
 const JOURS_C = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 const PR_LAB = { G: 'Garde', SG: 'Salle + nuit', CG: 'Consult. + nuit', BG: 'Bloc + nuit', C: 'Consultation', B: 'Bloc', O: 'Off', S: 'Salle', R: 'Repos', A: 'Absent', L: '' };
 const typeGarde = j => Engine.feries(S.config).includes(j.date) ? 'Férié 24 h' : j.type === 'samedi' ? 'Samedi 24 h' : j.type === 'dimanche' ? 'Dimanche 24 h' : 'Nuit';
-function feuille(html, paysage) {
+function preparerPage(html, paysage) {
   let z = $('#printArea'); if (!z) { z = document.createElement('div'); z.id = 'printArea'; document.body.appendChild(z); }
   z.innerHTML = html;
   let st = $('#printPage'); if (!st) { st = document.createElement('style'); st.id = 'printPage'; document.head.appendChild(st); }
   st.textContent = `@page{size:A4 ${paysage ? 'landscape' : 'portrait'};margin:10mm}`;
+}
+function lancerImpression(m) { // m : fenêtre d'aperçu éventuelle (un appui dessus remet l'affichage normal)
+  document.body.classList.add('printing');
+  const fin = () => { document.body.classList.remove('printing'); window.removeEventListener('afterprint', fin); };
+  window.addEventListener('afterprint', fin); setTimeout(fin, 60000); if (m) m.addEventListener('pointerdown', fin, { once: true });
+  try { window.print(); } catch (e) { fin(); }
+  if (DEMO) toast('Dans la simulation, l\'impression peut être bloquée par Claude ; elle marchera dans la vraie appli');
+}
+function feuille(html, paysage) {
+  preparerPage(html, paysage);
   modal(`<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px"><h2 style="font-size:18px;margin:0">Aperçu avant impression (A4 ${paysage ? 'paysage' : 'portrait'})</h2>
     <div class="row" style="gap:6px"><button class="btn ghost sm" data-close>Fermer</button><button class="btn sm" id="doprint">Imprimer</button></div></div>
     <div class="pv ${paysage ? 'land' : ''}">${html}</div>`, m => {
-      $('#doprint', m).onclick = () => { document.body.classList.add('printing');
-        const fin = () => { document.body.classList.remove('printing'); window.removeEventListener('afterprint', fin); };
-        window.addEventListener('afterprint', fin); setTimeout(fin, 60000); m.addEventListener('pointerdown', fin, { once: true });
-        try { window.print(); } catch (e) { fin(); }
-        if (DEMO) toast('Dans la simulation, l\'impression peut être bloquée par Claude ; elle marchera dans la vraie appli'); };
+      $('#doprint', m).onclick = () => lancerImpression(m);
     });
 }
 function imprimerSemaine(p, i) {
@@ -2636,6 +2648,60 @@ function imprimerGardes(p) {
     return sep + `<tr class="${l.type !== 'Nuit' ? 'we' : ''}"><td>${+l.date.slice(8)}/${l.date.slice(5, 7)}</td><td>${l.jour}</td><td>${l.type}</td><td>${esc(l.salle)}</td><td>${esc(l.consult)}</td><td>${it ? `<span class="pr-dot" style="background:${esc(it.couleur)}"></span>` : ''}<b>${esc(l.garde)}</b></td></tr>`; }).join('');
   feuille(`<div class="pr"><div class="pr-h"><h1>Planning de garde — ${esc(S.config.titre || 'internes')}</h1><div>${dlabel(S.config.debut, true)} → ${dlabel(S.config.fin, true)}</div></div>
     <table class="pr-t pr-l"><thead><tr><th>Date</th><th>Jour</th><th>Type de garde</th><th>Salle</th><th>Consultation</th><th>Interne de garde</th></tr></thead><tbody>${rows}</tbody></table></div>`, false);
+}
+/* ----- Onglet : impression d'un mois (A4) ----- */
+function moisImpression(p) { // [{ id, nom, jours }] ; un reste de 1 ou 2 jours (ex. 1er et 2 mai) est joint au mois d'à côté
+  const parMois = {}; p.jours.forEach(j => (parMois[j.date.slice(0, 7)] = parMois[j.date.slice(0, 7)] || []).push(j));
+  const nomM = m => `${cap(MOIS_L[+m.slice(5) - 1])} ${m.slice(0, 4)}`, out = [];
+  let avant = [];
+  Object.keys(parMois).sort().forEach(m => { const js = parMois[m];
+    if (js.length < 3 && out.length) { const o = out[out.length - 1]; o.jours = o.jours.concat(js); o.nom += ` (+ ${js.map(j => dlabel(j.date, true)).join(' et ')})`; }
+    else if (js.length < 3) avant = js;
+    else { out.push({ id: m, nom: nomM(m), jours: avant.concat(js) }); avant = []; } });
+  return out;
+}
+const enTete = (titre, droite) => `<div class="pr-h"><h1>${esc(titre)}</h1><div>${droite}</div></div>`;
+function calMoisHTML(p, mo, qui) { // calendrier d'un mois : toute l'équipe, ou un seul interne si « qui » est donné
+  const par = {}; mo.jours.forEach(j => par[j.date] = j);
+  const cells = Array((Engine.dow(mo.jours[0].date) + 6) % 7).fill(null).concat(mo.jours.map(j => j.date));
+  while (cells.length % 7) cells.push(null);
+  const F = fer(), sem = []; for (let i = 0; i < cells.length; i += 7) sem.push(cells.slice(i, i + 7));
+  const li = (lab, e) => `<div class="pm-l"><small>${lab}</small><span class="li" style="--c:${esc(couleurDe(e))}">${esc(nomDe(e))}</span></div>`;
+  const eq = j => `${j.salle ? li('Salle', j.salle) : j.salle === '' ? '<div class="pm-l"><small>Salle</small><span class="li lx">Non pourvue</span></div>' : ''}${(j.consult || []).map(e => li('Cons.', e)).join('')}${j.garde ? li(j.type === 'nuit' ? 'Nuit' : '24 h', j.garde)
+    : `<div class="pm-l"><small>${j.type === 'nuit' ? 'Nuit' : '24 h'}</small><span class="li ${estFac(j.date) ? 'lv">Vacante' : 'lx">Non pourvue'}</span></div>`}`;
+  const un = j => { const c = j.codes[qui], lab = c === 'G' ? typeGarde(j) : PR_LAB[c]; return lab ? `<div class="pm-u pc-${c}">${lab}</div>` : ''; };
+  return `<table class="pr-t pm ${sem.length > 5 ? 'pm6' : ''}"><thead><tr>${JOURS_C.map((x, k) => `<th class="${k > 4 ? 'we' : ''}">${x}</th>`).join('')}</tr></thead><tbody>${sem.map(w => `<tr>${w.map(d => { if (!d) return '<td class="pm-v"></td>'; const j = par[d];
+    return `<td class="${j.we ? 'we' : ''}"><div class="pm-d"><b>${+d.slice(8)}</b>${+d.slice(8) === 1 || d === mo.jours[0].date ? ' ' + MOIS[+d.slice(5, 7) - 1] : ''}${F.includes(d) ? ' <small>férié</small>' : ''}</div>${qui ? un(j) : eq(j)}</td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
+}
+function pageMois(p, mo, o) {
+  const titre = S.config.titre || 'Planning des internes', brouillon = S.config.publie !== 'oui' ? ' · brouillon' : '';
+  const pied = `<p class="pr-f">Nuit : 18 h → lendemain, repos de sécurité ensuite · Samedi, dimanche et fériés en 24 h · Imprimé le ${new Date().toLocaleDateString('fr-FR')}${brouillon}</p>`;
+  if (o.format === 'liste') return `<div class="pr prl prm">${enTete(titre, `<b>${esc(mo.nom)}</b>`)}${listeTable(p, mo.jours)}${pied}</div>`;
+  return `<div class="pr prm">${enTete(o.format === 'moi' ? nomDe(o.qui) : titre, `<b>${esc(mo.nom)}</b>`)}${calMoisHTML(p, mo, o.format === 'moi' ? o.qui : null)}${pied}</div>`;
+}
+function renderImprimer() {
+  const p = S.planning;
+  if (!p) { S.tab = 'planning'; return render(); }
+  const mois = moisImpression(p), o = S.imp = S.imp || { format: 'cal', qui: S.me.email, mois: (mois.find(m => m.id === today().slice(0, 7)) || mois[0]).id };
+  if (o.mois !== 'tous' && !mois.some(m => m.id === o.mois)) o.mois = mois[0].id;
+  if (!S.internes.some(i => i.email === o.qui)) o.qui = (S.internes[0] || {}).email;
+  const choix = o.mois === 'tous' ? mois : mois.filter(m => m.id === o.mois), paysage = o.format !== 'liste';
+  const html = choix.map(m => pageMois(p, m, o)).join('');
+  const bt = (k, v, l) => `<button data-${k}="${esc(v)}" class="${o[k === 'im' ? 'mois' : 'format'] === v ? 'on' : ''}">${esc(l)}</button>`;
+  $('#view').innerHTML = `<div class="sec-head"><div><h2>Imprimer</h2><div class="muted small">Le planning du mois sur une page A4.</div></div></div>
+  <div class="card imp">
+    <h3>Mois</h3><nav class="pnav">${mois.map(m => bt('im', m.id, cap(MOIS_L[+m.id.slice(5) - 1]))).join('')}${mois.length > 1 ? bt('im', 'tous', 'Tous les mois') : ''}</nav>
+    <h3>Présentation</h3><nav class="pnav">${bt('if', 'cal', 'Calendrier de l\'équipe')}${bt('if', 'liste', 'Liste de l\'équipe')}${bt('if', 'moi', 'Calendrier d\'un interne')}</nav>
+    ${o.format === 'moi' ? `<h3>Interne</h3><nav class="pnav">${S.internes.map(i => `<button data-iq="${esc(i.email)}" class="pn-i ${o.qui === i.email ? 'on' : ''}" style="--c:${esc(i.couleur)}"><span class="dot" style="background:${esc(i.couleur)}"></span>${esc(i.nom)}</button>`).join('')}</nav>` : ''}
+    <button class="btn lg" id="impgo">Imprimer${choix.length > 1 ? ` (${choix.length} pages)` : ''}</button>
+    <p class="muted small" style="margin:8px 0 0">Pour garder un PDF, choisis « Enregistrer en PDF » ou « Partager » dans la fenêtre d'impression.</p>
+  </div>
+  <div class="card"><h2>Aperçu</h2><div class="pv ${paysage ? 'land' : ''}" style="margin-top:8px">${html}</div></div>`;
+  const maj = (k, v) => { o[k] = v; renderImprimer(); };
+  document.querySelectorAll('[data-im]').forEach(b => b.onclick = () => maj('mois', b.dataset.im));
+  document.querySelectorAll('[data-if]').forEach(b => b.onclick = () => maj('format', b.dataset.if));
+  document.querySelectorAll('[data-iq]').forEach(b => b.onclick = () => maj('qui', b.dataset.iq));
+  $('#impgo').onclick = () => { preparerPage(html, paysage); lancerImpression(); };
 }
 function modal(html, after) {
   const m = document.createElement('div'); m.className = 'modal';
