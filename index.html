@@ -346,6 +346,8 @@ details summary{cursor:pointer;padding:4px 0}
 .pa-side{display:block;padding:22px;color:var(--muted);font-size:14px;z-index:5}.pa-side b{color:var(--ink);font-size:16px}
 .modal.panneau{z-index:19;display:block;animation:none;inset-inline-start:auto}.modal.panneau .sheet{max-width:none;max-height:none;height:100%;border-radius:0;padding:18px 18px 100px;animation:none}
 .pa-on nav.tabs{left:calc((100vw - 400px)/2)}}
+.nr-so{--nr:#1f6fff}.nr-pg{--nr:#f07800}.nr-abs{--nr:#e00000}.nrt{color:var(--nr);font-weight:700}
+.pa-i button.nr,.pa-l.nr{box-shadow:inset 0 0 0 1.5px var(--nr),inset 0 0 0 3.5px #fff}
 </style>
 </head>
 <body>
@@ -2189,6 +2191,18 @@ function soucis(t, e, d) {
   if (j.c.includes(e)) { if (absJ) r.dur.push(`absent(e) ${le}`); if (repos) r.dur.push(`en consultation ${le}, son jour de repos`); if (j.s === e) r.dur.push(`salle et consultation en même temps ${le}`); if (sansCs(e)) r.dur.push('ne fait pas de consultation'); if (x.s === 'eviter' && !g) r.mou.push(`à éviter ${le}`); }
   return r;
 }
+/** Ce que l'interne e avait posé le jour d et qui n'est pas respecté : ['abs' | 'pg' | 'so', texte], ou null. */
+function nonRespecte(t, e, d) {
+  const j = t[d]; if (!j) return null;
+  const x = souhaitDe(e, d), g = j.J === e || j.N === e, s = j.s === e, c = j.c.includes(e);
+  if ((x.s === 'indispo' && (g || s || c)) || (x.j && (s || c || (j.we && j.J === e)))) return ['abs', 'Absence non respectée'];
+  if (x.s === 'pas_garde' && g) return ['pg', '« Pas de garde » non respecté'];
+  if (x.s === 'eviter' && (g || s || c)) return ['so', 'Souhait non respecté : jour à éviter'];
+  if (x.s === 'souhait' && !g) return ['so', 'Souhait non respecté : garde voulue'];
+  if (x.s === 'consult' && !c) return ['so', 'Souhait non respecté : consultation voulue'];
+  if (x.c && Engine.lireCommentaire(x.c).semaine) { const l = Engine.lundi(d); if (![0, 1, 2, 3, 4].some(k => (t[Engine.addDays(l, k)] || {}).s === e)) return ['so', 'Souhait non respecté : semaine de salle voulue']; }
+  return null;
+}
 /** Ce qu'un changement ajoute comme problèmes pour ces internes (ceux qui existaient déjà ne comptent pas). */
 function effet(t, chg, qui) {
   const n = avecChangements(t, chg), jours = [...new Set(chg.flatMap(x => [x.date, Engine.addDays(x.date, 1)]))], out = {};
@@ -2289,10 +2303,10 @@ function posteModal(date, poste, mode, entier) {
 }
 /* Fenêtre d'un interne un jour donné : son souhait, et le mettre sur un poste */
 function interneJourModal(date, e) {
-  const j = S.planning.jours.find(x => x.date === date), x = (S.ov.saisies[e] || {})[date] || { s: 'dispo' }, t = etatPlan();
+  const j = S.planning.jours.find(x => x.date === date), x = (S.ov.saisies[e] || {})[date] || { s: 'dispo' }, t = etatPlan(), nr = nonRespecte(t, e, date);
   const L = [['GARDE', j.garde], ['CONSULT', (j.consult || [])[0]], ['SALLE', j.salle]].filter(([p]) => p === 'GARDE' ? !partage(j) : j.salle != null);
   document.querySelectorAll('.modal').forEach(m => m.remove());
-  modal(`<div class="pm-h"><div><small class="muted">${esc(cap(dlabel(date, true)))}</small><h2 style="font-size:22px">${esc(nomDe(e))}</h2></div>${tag(x.s)}<button class="x" data-close aria-label="Fermer">✕</button></div>${x.c ? `<p class="small">« ${esc(x.c)} »</p>` : ''}
+  modal(`<div class="pm-h"><div><small class="muted">${esc(cap(dlabel(date, true)))}</small><h2 style="font-size:22px">${esc(nomDe(e))}</h2></div>${tag(x.s)}<button class="x" data-close aria-label="Fermer">✕</button></div>${x.c ? `<p class="small">« ${esc(x.c)} »</p>` : ''}${nr ? `<p class="small nrt nr-${nr[0]}">${esc(nr[1])}</p>` : ''}
     ${L.map(([p, q]) => { const f = effet(t, [{ date, poste: p, e }], [e])[e], ici = q === e; return `<div class="pe ${f.dur.length && !ici ? 'ko' : ''}"><div class="pe-t"><b>${NOM_POSTE[p]}</b><span>${q ? esc(nomDe(q)) : p === 'GARDE' && estFac(date) ? 'vacante' : 'personne'}</span></div><div class="pe-s">${ici ? '' : f.dur.map(m => `<div class="pe-d">✕ ${esc(m)}</div>`).join('') + f.mou.map(m => `<div class="pe-m">! ${esc(m)}</div>`).join('')}</div>
       <button class="btn ${ici ? 'soft' : f.dur.length ? 'ghost' : 'accent'} sm" data-p="${p}">${ici ? 'Échanger' : 'Mettre'}</button></div>`; }).join('')}`, m => { panneau(m, date, e); m.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const p = b.dataset.p, q = L.find(y => y[0] === p)[1]; if (q === e) return posteModal(date, p, 'echanger');
       const chg = [{ date, poste: p, e }], dur = effet(t, chg, [e])[e].dur; dur.length ? confirmModal(`Attention : ${dur.join(' ; ')}. Le faire quand même ?`, () => appliquerChg(chg, 'Remplacement')) : appliquerChg(chg, 'Remplacement'); }); });
@@ -2315,14 +2329,14 @@ function dessinerPlanAdmin() {
     const c = (j.consult || []).map(e => nom(e)).join('') || (j.salle != null ? '<button class="li pa-v" aria-label="Aucune consultation">–</button>' : '');
     return `${sep}<tr class="${fe ? 'fe' : j.we ? 'we' : ''} ${w === 1 ? 'l1' : ''} ${(S.paVu || []).includes(d) ? 'vu' : ''}" data-d="${d}"><td class="pa-j">${JOURS[w].slice(0, 2)} <b>${+d.slice(8)}</b></td>
       <td data-p="SALLE">${j.salle != null ? (j.salle ? nom(j.salle) : '<button class="li lx">Vide</button>') : ''}</td><td data-p="CONSULT">${c}</td><td data-p="GARDE">${g}</td>
-      ${I.map(i => { const e = i.email, x = (S.ov.saisies[e] || {})[d] || {}, s = x.s || 'dispo', q = soucis(t, e, d).dur, a = [t[d].J === e || t[d].N === e ? 'G' : '', j.salle === e ? 'S' : '', (j.consult || []).includes(e) ? 'C' : ''].join('') || ((t[Engine.addDays(d, -1)] || {}).N === e ? 'r' : '');
-        return `<td class="pa-i" data-e="${esc(e)}"><button class="st-${s} ${q.length ? 'pb' : ''} ${foc && foc !== e ? 'flou' : ''}" title="${esc(i.nom)} : ${esc(STATUTS[s].label)}${x.c ? ' — ' + esc(x.c) : ''}${q.length ? ' — ' + esc(q.join(', ')) : ''}">${a || STATUTS[s].icon || ''}${x.c ? '<i></i>' : ''}</button></td>`; }).join('')}</tr>`; }).join('');
+      ${I.map(i => { const e = i.email, x = (S.ov.saisies[e] || {})[d] || {}, s = x.s || 'dispo', q = soucis(t, e, d).dur, nr = nonRespecte(t, e, d), pb = q.some(m => !/^absent|^« pas de garde/.test(m)), a = [t[d].J === e || t[d].N === e ? 'G' : '', j.salle === e ? 'S' : '', (j.consult || []).includes(e) ? 'C' : ''].join('') || ((t[Engine.addDays(d, -1)] || {}).N === e ? 'r' : '');
+        return `<td class="pa-i" data-e="${esc(e)}"><button class="st-${s} ${pb ? 'pb' : nr ? 'nr nr-' + nr[0] : ''} ${foc && foc !== e ? 'flou' : ''}" title="${esc(i.nom)} : ${esc(STATUTS[s].label)}${x.c ? ' — ' + esc(x.c) : ''}${nr ? ' — ' + esc(nr[1]) : ''}${pb ? ' — ' + esc(q.join(', ')) : ''}">${a || STATUTS[s].icon || ''}${x.c ? '<i></i>' : ''}</button></td>`; }).join('')}</tr>`; }).join('');
   document.body.classList.add('pa-on');
   v.innerHTML = `${sousMenuAdmin()}
   <aside class="pa-side"><b>Échanger ou remplacer</b><p>Clique sur un nom ou une case du planning : les choix s'affichent ici, et tu gardes le planning sous les yeux.</p></aside>
   <div class="pa-bar"><div class="row" style="gap:6px;flex-wrap:wrap">${[...new Set(p.jours.map(j => j.date.slice(0, 7)))].slice(0, 3).map(m => `<button class="btn soft sm" data-mo="${m}">${cap(MOIS_L[+m.slice(5) - 1])}</button>`).join('')}<button class="btn ghost sm" id="pa-u" ${pileA.length ? '' : 'disabled'}>↶ Annuler</button></div>
     ${aVoir.length ? `<details class="banner warn" style="margin:10px 0 0"><summary>${aVoir.length} point(s) à vérifier</summary>${aVoir.map(a => `<div class="small">${a.date ? dlabel(a.date) + ' : ' : ''}${esc(a.msg)}</div>`).join('')}</details>` : '<div class="banner" style="margin:10px 0 0;background:#dff0e6;color:#1d4d33">✓ Toutes les règles sont respectées</div>'}
-    <div class="legend" style="margin:10px 0">${Object.entries(STATUTS).filter(([k]) => k !== 'dispo').map(([k, x]) => `<span><span class="pa-l st-${k}">${x.icon}</span>${x.short}</span>`).join('')}<span><b>G</b> garde · <b>S</b> salle · <b>C</b> consult. · <b>r</b> repos</span><span><span class="pa-l pb"></span>conflit</span></div>
+    <div class="legend" style="margin:10px 0">${Object.entries(STATUTS).filter(([k]) => k !== 'dispo').map(([k, x]) => `<span><span class="pa-l st-${k}">${x.icon}</span>${x.short}</span>`).join('')}<span><b>G</b> garde · <b>S</b> salle · <b>C</b> consult. · <b>r</b> repos</span></div><div class="legend" style="margin:0 0 10px"><b>Non respecté :</b><span><span class="pa-l nr nr-so"></span>souhait</span><span><span class="pa-l nr nr-pg"></span>pas de garde</span><span><span class="pa-l nr nr-abs"></span>absence</span><span><span class="pa-l pb"></span>conflit de repos ou de poste</span></div>
     <p class="small muted" style="margin:0 0 8px">Touche un nom pour l'échanger ou le remplacer, une case pour voir ou placer cet interne, une initiale pour ne voir que lui.</p></div>
   <table class="pa"><colgroup><col class="c1"><col><col><col>${I.map(() => '<col class="c5">').join('')}</colgroup><thead>
     <tr><th colspan="4" class="pa-c"><button id="pa-p">${plus ? 'Moins de compteurs' : 'Plus de compteurs'}</button></th>${I.map(i => `<th><button class="avatar ${foc === i.email ? 'foc' : ''}" data-fo="${esc(i.email)}" style="background:${esc(i.couleur)}" aria-label="Ne voir que ${esc(i.nom)}">${esc(i.nom.slice(0, 3))}</button></th>`).join('')}</tr>
