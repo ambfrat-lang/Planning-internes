@@ -1652,7 +1652,7 @@ function render() {
   <main class="wrap" id="view"></main>
   <nav class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'echanges' && echPourMoi().length ? `<span class="bdg">${echPourMoi().length}</span>` : ''}</button>`).join('')}</nav>`;
   document.querySelectorAll('nav.tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); window.scrollTo(0, 0);
-    if (S.tab === 'planning' || S.tab === 'echanges') Promise.all([api('echanges'), api('getPlanning')]).then(([e, p]) => { const ch = JSON.stringify(e) !== JSON.stringify(S.echanges) || JSON.stringify(p) !== JSON.stringify(S.planning); S.echanges = e; if (envoiJours) return; S.planning = p; if (ch && (S.tab === 'planning' || S.tab === 'echanges') && !document.querySelector('.modal')) render(); }).catch(() => {}); });
+    if (S.tab === 'planning' || S.tab === 'echanges') Promise.all([api('echanges'), api('getPlanning')]).then(([e, p]) => { const ch = JSON.stringify(e) !== JSON.stringify(S.echanges) || empreinte(p) !== empreinte(S.planning); S.echanges = e; if (envoiJours) return; S.planning = p; if (ch && (S.tab === 'planning' || S.tab === 'echanges') && !document.querySelector('.modal')) render(); }).catch(() => {}); });
   if ($('#out')) $('#out').onclick = () => confirmModal('Se déconnecter de l\'appli sur cet appareil ? Il faudra se reconnecter avec Google.', () => logout('', true));
   $('#maj').onclick = actualiser;
   if ($('#inst')) $('#inst').onclick = installer;
@@ -1812,7 +1812,7 @@ async function doSave() {
   try {
     // « saisies » (tout) est joint par sécurité : un ancien serveur pas encore mis à jour l'utilise ;
     // le serveur corrigé n'applique que « changes » (les jours réellement modifiés).
-    await api('saveSaisies', { changes, noteChanged, note, saisies: S.saisies });
+    modifs++; await api('saveSaisies', { changes, noteChanged, note, saisies: S.saisies });
     Object.keys(changes).forEach(d => { if (JSON.stringify(S.pending[d]) === JSON.stringify(changes[d])) delete S.pending[d]; });
     if (noteChanged && S.note === note) S.noteDirty = false;
     savePending();
@@ -1822,15 +1822,23 @@ async function doSave() {
   finally { saving = false; }
   updSave();
 }
-// Retour sur l'appli (autre onglet, téléphone réveillé) : on recharge ses saisies pour ne pas travailler sur une version périmée.
+// Retour sur l'appli (autre onglet, téléphone réveillé) : on relit les données en silence, au plus une fois toutes les 2 minutes,
+// et on ne redessine que si quelque chose a vraiment changé.
+let vuA = Date.now(), modifs = 0; // modifs : change à chaque modification faite ici, pour ignorer une lecture partie avant
+const empreinte = o => JSON.stringify(o, (k, v) => k === 'alertes' || k === 'bilan' ? undefined : v);
+const occupe = () => aEnvoyer() || saving || envoiJours || joursEnAttente.length || document.querySelector('.modal');
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState !== 'visible' || DEMO || !S.me || !(S.session || S.token)) return;
-  if (aEnvoyer() || saving || document.querySelector('.modal') || (!S.session && jwtExp(S.token) < Date.now() + 30000)) return;
+  if (document.visibilityState !== 'visible' || DEMO || !S.me || !(S.session || S.token) || Date.now() - vuA < 120000) return;
+  if (occupe() || (!S.session && jwtExp(S.token) < Date.now() + 30000)) return;
+  vuA = Date.now(); const n = modifs, plan = S.tab === 'admin' && S.asub === 'plan';
   try {
-    const d = await api('init');
-    if (aEnvoyer() || saving || document.querySelector('.modal')) return;
+    const [d, ov] = await Promise.all([api('init'), plan ? api('adminOverview') : null]);
+    if (occupe() || n !== modifs) return;
+    const etat = () => empreinte([S.me, S.config, S.internes, S.saisies, S.note, S.planning, S.regles, S.equipe, S.echanges, plan ? S.ov : 0]), avant = etat();
     Object.assign(S, { me: d.me, config: d.config, internes: d.internes, saisies: d.saisies || {}, note: d.note || '', planning: d.planning, regles: d.regles || [], equipe: d.equipe || null, echanges: d.echanges || [] });
-    if (S.tab !== 'admin') render(); else if (S.asub === 'plan') { S.ov = null; renderPlanAdmin(); }
+    if (ov) { S.ov = ov; S.regles = ov.regles || S.regles; }
+    if (etat() === avant) { controleLocal(); return; }
+    if (S.tab !== 'admin') { const y = scrollY; render(); scrollTo(0, y); } else if (S.asub === 'plan' && S.planning) dessinerPlanAdmin();
   } catch (e) {}
 });
 function updSave() { const p = $('.pulse'), t = $('#savetxt'); if (!p) return;
@@ -2077,7 +2085,7 @@ function appliquerJour(p, d) {
 /* Réaffiche l'onglet en cours sans perdre sa place dans la page. */
 function rafraichir() { if (S.tab === 'admin' && S.asub === 'plan') dessinerPlanAdmin(); else render(); }
 async function enregistrerJour(data) {
-  const lot = [].concat(data);
+  const lot = [].concat(data); modifs++;
   lot.forEach(d => { joursEnAttente.push(d); appliquerJour(S.planning, d); }); rafraichir(); toast('Enregistrement en cours…');
   if (envoiJours) return;
   envoiJours = true;
