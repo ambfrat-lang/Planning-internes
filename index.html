@@ -1307,7 +1307,7 @@ egal(h24, 3500 * P.equilibre, '24 h'); if (x24 - m24 > 2) plus((x24 - m24 - 2) *
       for (e = 0; e < nE; e++) if (nv[e] !== z.vd) plus(Math.abs(nv[e] - z.vd) * 100000, 'enchaînement VD'); }
     for (w = 0; w < nS; w++) {
       o = z.sem[w]; if (g[o + 4] >= 0 && g[o + 6] >= 0 && g[o + 4] !== g[o + 6]) plus(100 * P.venDim, 'vendredi et dimanche');
-      var coupe = false; for (i = 0; i < 5; i++) if (z.ouvre[o + i] && s[o + i] !== z.tit[o + i]) coupe = true; if (coupe) plus(26000, 'semaine coupée');
+      var coupe = false; for (i = 0; i < 5; i++) if (z.ouvre[o + i] && s[o + i] !== z.tit[o + i]) coupe = true; if (coupe) plus(60000, 'semaine coupée');
     }
     if (v) { v.tot = tot; v.ven = ven; v.dim = dim; v.h24 = h24; v.h = h; v.cs = cs; }
     return x;
