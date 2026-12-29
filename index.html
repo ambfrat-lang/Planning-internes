@@ -453,7 +453,10 @@ var Engine = (function () {
   /** Importance de chaque règle dans le calcul, réglable dans l'onglet « Moteur » du Google Sheet (100 = normal, 0 = ignorée, 200 = deux fois plus). */
   var MOTEUR = [
     ['samedi', 'Samedi 24 h par l\'interne de salle', 'L\'interne de salle de la semaine fait le samedi 24 h.'],
-    ['equilibre', 'Équilibre des gardes', 'Un écart maximum de 1 entre internes (nuits, 24 h, total).'],
+    ['equilibre', 'Équilibre des gardes', 'Autant de gardes et de dimanches chacun, 24 h au plus proche.'],
+    ['vendredis', 'Autant de vendredis chacun', 'Écart de 1 seulement si le compte ne tombe pas juste.'],
+    ['heures', 'Heures à 10 h près', 'Total des heures entre les internes qui font de la consultation.'],
+    ['csGarde', 'Consultation puis garde le même jour', 'Seulement si nécessaire. Compte un peu plus pour l\'interne aux jours les plus regroupés.'],
     ['absent', 'Pas de salle une semaine d\'absence', 'Éviter la salle à quelqu\'un d\'absent un jour de la semaine.'],
     ['ecartSalle', 'Écart entre deux semaines de salle', 'Au moins 2 semaines entre deux semaines de salle du même interne.'],
     ['nbSalle', 'Nombre de semaines de salle', 'Répartition égale, et moins pour ceux qui ont la règle « moins de salle ».'],
@@ -596,42 +599,6 @@ var Engine = (function () {
     return (c.niveau[cle] = essai(avecSam) ? 0 : (avecSam && essai(false)) ? 1 : 2);
   }
 
-  /** Recherche globale des gardes pour une répartition de salle donnée (recuit simulé) : on accepte parfois un moins bon planning
-   *  au début pour ne pas rester coincé, puis de moins en moins. Modifie g et salle, renvoie le coût. */
-  function recuit(c, g, salle, gImp, rnd, N, T0) {
-    var libres = c.days.filter(function (d) { return !gImp[d]; }), E = c.emails; if (!libres.length) return cout(c, g, salle);
-    var WE = c.weeks.map(function (w) { return [addDays(w.lundi, 4), addDays(w.lundi, 6)]; }).filter(function (x) { return c.idx[x[1]] != null && !gImp[x[0]] && !gImp[x[1]]; });
-    var souples = {}; c.weeks.forEach(function (w) { var t = salle[w.jours[0]]; if (t && niveauSemaine(c, t, w) > 0) w.jours.forEach(function (d) { souples[d] = t; }); });
-    var tire = function (a) { return a[Math.floor(rnd() * a.length)]; };
-    var k = cout(c, g, salle), mk = k, mg = {}, ms = {}, x; for (x in g) mg[x] = g[x]; for (x in salle) ms[x] = salle[x];
-    var journal;
-    var met = function (o, d, v) { journal.push([o, d, o[d]]); o[d] = v; };
-    var pose = function (d, e) { // donne la garde d à e ; dans une semaine impossible à tenir en entier, la salle qui gêne est confiée à un autre
-      var i = c.idx[d], n = c.days[i + 1], v = c.days[i - 1];
-      [d, n].forEach(function (j) { if (!j || !souples[j] || salle[j] !== e) return; if (j === d && !(n && isSalleDay(n, c.fer))) return;
-        var h = v && j === d ? g[v] : '', p = E.filter(function (y) { return y !== e && y !== h && !jourPris(c, y, j) && !(g[j] === y && isSalleDay(addDays(j, 1), c.fer)); }); if (p.length) met(salle, j, tire(p)); });
-      met(g, d, ''); if (bloque(c, e, d, i, g, salle)) return false; met(g, d, e); return true;
-    };
-    for (var it = 0; it < N; it++) {
-      var T = (T0 || 2500) * Math.pow(30 / (T0 || 2500), it / N), a = rnd(), ok = false, e, f, d, y; journal = [];
-      if (a < 0.12) { // échanger toutes les gardes de deux internes sur quelques jours de suite (et rendre la salle à son titulaire)
-        f = Math.floor(rnd() * c.days.length); y = c.days.slice(f, f + 3 + Math.floor(rnd() * 6)).filter(function (j) { return !gImp[j]; }); e = tire(E); d = tire(E); if (e === d) continue;
-        var cles = y.filter(function (j) { return g[j] === e || g[j] === d; }), av = cles.map(function (j) { return g[j]; }); if (cles.length < 2) continue;
-        cles.forEach(function (j) { met(g, j, ''); }); y.forEach(function (j) { if (souples[j] && salle[j] !== souples[j]) met(salle, j, souples[j]); });
-        ok = cles.every(function (j, n) { return pose(j, av[n] === e ? d : e); });
-        if (ok) ok = y.every(function (j) { var v = c.days[c.idx[j] - 1]; return !souples[j] || (!jourPris(c, salle[j], j) && !(v && g[v] === salle[j])); });
-      }
-      else if (a < 0.3) { d = tire(libres); e = tire(E); ok = g[d] !== e && pose(d, e); }
-      else if (a < 0.7) { d = tire(libres); y = tire(libres); e = g[d]; f = g[y]; if (e && f && e !== f) { met(g, d, ''); met(g, y, ''); ok = pose(d, f) && pose(y, e); } }
-      else if (a < 0.8 && WE.length) { d = tire(WE); e = tire(E); if (g[d[0]] !== e || g[d[1]] !== e) { met(g, d[0], ''); met(g, d[1], ''); ok = pose(d[0], e) && pose(d[1], e); } }
-      else if (a < 0.95 && WE.length) { d = tire(WE); y = tire(WE); e = g[d[1]]; f = g[y[1]]; if (d !== y && e && f && e !== f) { met(g, d[0], ''); met(g, d[1], ''); met(g, y[0], ''); met(g, y[1], ''); ok = pose(d[0], f) && pose(d[1], f) && pose(y[0], e) && pose(y[1], e); } }
-      else { d = tire(c.weeks); y = tire(d.jours); if (souples[y]) { e = tire(E); f = c.idx[y]; ok = salle[y] !== e && !jourPris(c, e, y) && g[c.days[f - 1]] !== e && !(g[y] === e && isSalleDay(addDays(y, 1), c.fer)); if (ok) met(salle, y, e); } }
-      if (ok) { var k2 = cout(c, g, salle); if (k2 <= k || rnd() < Math.exp((k - k2) / T)) { k = k2; if (k < mk - 0.01) { mk = k; for (x in g) mg[x] = g[x]; for (x in salle) ms[x] = salle[x]; } continue; } }
-      for (var q = journal.length - 1; q >= 0; q--) journal[q][0][journal[q][1]] = journal[q][2];
-    }
-    for (x in mg) g[x] = mg[x]; for (x in ms) salle[x] = ms[x];
-    return mk;
-  }
 
   /** Meilleures répartitions des semaines de salle : on construit semaine par semaine en gardant les plus prometteuses
    *  (absences, samedi, 2 semaines d'écart, nombre de semaines, règles). Renvoie une liste triée. */
@@ -690,30 +657,8 @@ var Engine = (function () {
     }
     return pistes.slice(0, large ? 160 : 30).map(function (p) { return { k: p.k, q: p.q.map(function (e) { return c.emails[e]; }) }; });
   }
-  function salleDepuis(c, q) { var sal = {}; c.weeks.forEach(function (w, i) { w.jours.forEach(function (d) { sal[d] = q[i]; }); }); return sal; }
-  // Remplacement ponctuel (cas exceptionnel) : le titulaire est absent ce jour-là, ou de repos
-  function remplacer(c, salle, g) {
-    c.weeks.forEach(function (w) {
-      w.jours.forEach(function (d) {
-        var e = salle[d], veille = addDays(d, -1);
-        if (e && !jourPris(c, e, d) && g[veille] !== e && g[d] !== e) return;
-        var best = '', bs = Infinity;
-        c.emails.forEach(function (x) {
-          if (x === e || jourPris(c, x, d) || g[veille] === x || g[d] === x) return;
-          var sc = (statut(c.saisies, x, d) === 'eviter' ? 20 : 0) + violSalle(c, x, w, 0).dure * 100;
-          if (sc < bs) { bs = sc; best = x; }
-        });
-        salle[d] = best;
-      });
-    });
-  }
 
   // ---------- Gardes ----------
-  function gardesImposees(c) {
-    var g = {};
-    c.R.forEach(function (r) { if (r.type === 'garde_imposee' && r.force !== 'souple' && c.idx[r.date] != null && c.rp[r.qui]) g[r.date] = r.qui; });
-    return g;
-  }
   /** Absence posée par l'interne ce jour-là (une semaine off choisie par le calcul n'en est pas une). */
   /** Pas disponible en journée : absent, ou commentaire du type « cours la journée ». */
   function jourPris(c, e, d) { var x = c.saisies[e] && c.saisies[e][d]; return !!x && (x.s === 'indispo' || !!x.j); }
@@ -751,123 +696,8 @@ var Engine = (function () {
   function semainePosee(c, e, l) { var n = 0; for (var k = 0; k < 7; k++) if (absPosee(c, e, addDays(l, k))) n++; return n >= 5; }
   function absentSemaine(c, e, w) { return w.jours.some(function (d) { return jourPris(c, e, d); }); }
   function titulaireSamedi(c, salle, d) { for (var k = 1; k <= 5; k++) { var x = salle[addDays(d, -k)]; if (x) return x; } return ''; }
-  function placerGardes(c, salle, rnd, gImp) {
-    var g = {}, st = {};
-    for (var k in gImp) g[k] = gImp[k];
-    c.emails.forEach(function (e) { st[e] = nouvSt(); });
-    c.days.forEach(function (d, i) {
-      if (g[d]) { if (st[g[d]]) ajoute(c, st[g[d]], d, i); return; }
-      var t = c.type[d], best = '', bs = Infinity;
-      c.emails.forEach(function (e) {
-        if (bloque(c, e, d, i, g, salle)) return;
-        var x = st[e], v = violGarde(c, e, d, i, x);
-        if (v.dure) return;
-        var s = statut(c.saisies, e, d), gap = i - x.last;
-        var sc = x.charge * 10 + (t !== 'nuit' ? x.we * 15 : 0) + (t === 'dimanche' ? x.dim * 12 : 0)
-          + (s === 'souhait' ? -45 : 0) + (s === 'eviter' ? 40 : 0) + (s === 'consult' ? 12 : 0)
-          + (gap <= 2 ? 30 : gap <= 3 ? 12 : gap <= 4 ? 4 : 0)
-          + v.souple * 50 + v.bonus + (t === 'samedi' && c.cfg.samediParSalle !== 'non' && titulaireSamedi(c, salle, d) === e ? -2000 : 0)
-          + (c.cfg.samediParSalle !== 'non' && salle[d] === e && c.days[i + 1] && c.type[c.days[i + 1]] === 'samedi' ? 2000 : 0)
-          + (dow(d) === 0 && g[c.days[i - 2]] === e ? -40 : 0) + rnd() * 8;
-        if (sc < bs) { bs = sc; best = e; }
-      });
-      g[d] = best;
-      if (best) ajoute(c, st[best], d, i);
-    });
-    return g;
-  }
 
   // ---------- Consultations (facultatives, objectif : N jours par mois et par interne) ----------
-  // Consultation : un interne chaque jour du lundi au vendredi (hors férié), au mieux, réparti à parts égales.
-  // Jamais : en salle, sur son repos de garde, un jour « Ne pas travailler », ni pour un interne exclu (règle « Ne fait pas de consultation »).
-  // Autorisé : consultation puis garde de nuit le même jour (évité si possible).
-  function placerConsult(c, g, salle, rnd) {
-    var cons = {}, cfg = c.cfg;
-    var parJour = Math.max(1, parseInt(cfg.consultParJour, 10) || 1);
-    var exclu = {}, souple = {}, nb = {};
-    c.emails.forEach(function (e) {
-      exclu[e] = c.rp[e].some(function (r) { return (r.type === 'pas_consult' && r.force !== 'souple') || r.type === 'bloc'; });
-      souple[e] = c.rp[e].some(function (r) { return r.type === 'pas_consult' && r.force === 'souple'; });
-      nb[e] = 0;
-      c.rp[e].forEach(function (r) { if (r.type === 'allege') nb[e] += (r.n > 0 ? +r.n : 3); });
-    });
-    var protege = {}, cibleP = parseInt(cfg.semainesOffMin, 10); if (isNaN(cibleP)) cibleP = 2;
-    c.emails.forEach(function (e) { var l = c.weeks.filter(function (w) { for (var k = 0; k < 7; k++) { var x = addDays(w.lundi, k); if (salle[x] === e || g[x] === e || (k > 0 && g[addDays(x, -1)] === e)) return false; } return true; });
-      if (l.length <= cibleP) l.forEach(function (w) { protege[e + '|' + w.lundi] = 1; }); });
-    var ok = function (e, d) {
-      var i = c.idx[d], veille = c.days[i - 1];
-      if (protege[e + '|' + lundi(d)]) return false;
-      if (exclu[e] || jourPris(c, e, d) || salle[d] === e || (veille && g[veille] === e)) return false;
-      return (cons[d] || []).indexOf(e) < 0;
-    };
-    var pref = function (e, d) {
-      var s = statut(c.saisies, e, d);
-      return (s === 'consult' ? -160 : 0) + (s === 'eviter' ? 200 : 0) + (g[d] === e ? 150 : 0) + (souple[e] ? 80 : 0);
-    };
-    var regroupe = {}; c.emails.forEach(function (e) { regroupe[e] = c.rp[e].some(function (r) { return r.type === 'regrouper'; }); });
-    var travaille = function (e, d) { if (!d) return false; var i = c.idx[d], v = c.days[i - 1]; return g[d] === e || (v && g[v] === e) || salle[d] === e || (cons[d] || []).indexOf(e) >= 0; };
-    var pref00 = pref, pref0 = pref; pref = function (e, d) { var p0 = pref0(e, d); if (!regroupe[e]) return p0; var i = c.idx[d];
-      return p0 + (travaille(e, c.days[i - 1]) || travaille(e, c.days[i + 1]) ? -40 : 45); };
-    var dansSemaine = function (e, d) { var l = lundi(d), n = 0; for (var k = 0; k < 5; k++) { var x = addDays(l, k); if (x !== d && (cons[x] || []).indexOf(e) >= 0) n++; } return n; };
-    var pref1 = pref; pref = function (e, d) { var n = dansSemaine(e, d); return pref1(e, d) + n * 45 + (n >= 3 ? 400 : 0); };
-    var pose = function (e, d) { (cons[d] = cons[d] || []).push(e); nb[e]++; };
-    var retire = function (e, d) { cons[d].splice(cons[d].indexOf(e), 1); nb[e]--; };
-    c.R.forEach(function (r) { if (r.type === 'consult_imposee' && r.force !== 'souple' && c.rp[r.qui] && salle[r.date] != null && ok(r.qui, r.date)) pose(r.qui, r.date); });
-    var jours = [];
-    c.weeks.forEach(function (w) { w.jours.forEach(function (d) { jours.push(d); }); });
-    var nCand = {};
-    jours.forEach(function (d) { nCand[d] = c.emails.filter(function (e) { return ok(e, d); }).length + rnd(); });
-    jours.slice().sort(function (a, b) { return nCand[a] - nCand[b]; }).forEach(function (d) {
-      while ((cons[d] || []).length < parJour) {
-        var best = null, bs = Infinity;
-        c.emails.forEach(function (e) {
-          if (!ok(e, d)) return;
-          var sc = nb[e] * 100 + pref(e, d) + rnd() * 5;
-          if (sc < bs) { bs = sc; best = e; }
-        });
-        if (!best) break;
-        pose(best, d);
-      }
-    });
-    // Ajustement : on déplace ou on échange des consultations tant que l'ensemble s'améliore
-    // (parts égales, jours regroupés, souhaits, pas de semaine entière de consultation).
-    var imposee = function (e, d) { return c.R.some(function (r) { return r.type === 'consult_imposee' && r.qui === e && r.date === d; }); };
-    var regle = {}; c.emails.forEach(function (e) { regle[e] = c.rp[e].filter(function (r) { return r.type === 'regrouper'; })[0]; });
-    var offMax = {}, cOff = parseInt(cfg.semainesOffMin, 10); if (isNaN(cOff)) cOff = 2;
-    c.emails.forEach(function (e) { offMax[e] = cOff + (c.rp[e].some(function (r) { return r.type === 'off_plus'; }) ? 1 : 0); });
-    var note = function (e) {
-      var t = nb[e] * nb[e] * 100, sem = {};
-      jours.forEach(function (d) { if ((cons[d] || []).indexOf(e) >= 0) { t += pref00(e, d); var l = lundi(d); sem[l] = (sem[l] || 0) + 1; } });
-      // semaines entièrement libres : on les protège, jamais deux d'affilée (sauf vacances posées) ; une semaine pleine de consultation
-      // n'est acceptée que si elle dégage une semaine off de plus
-      var off = 0, pre = false, prePo = false, plein = false;
-      c.weeks.forEach(function (w) { var li = true; for (var k = 0; k < 7 && li; k++) { var dd = addDays(w.lundi, k), ve = addDays(dd, -1); if (salle[dd] === e || g[dd] === e || (k > 0 && g[ve] === e) || (cons[dd] || []).indexOf(e) >= 0) li = false; }
-        var po = semainePosee(c, e, w.lundi); if (li && pre && !(po && prePo)) t += 900; else if (li) off++; pre = li; prePo = po; });
-      t -= Math.min(off, offMax[e]) * 500; plein = off === offMax[e] + 1; if (plein) t -= 200;
-      for (var l in sem) t += plein && sem[l] > 3 ? 100 : sem[l] > 3 ? (sem[l] - 3) * 500 : sem[l] === 3 ? (regle[e] ? 10 : 60) : 0;
-      return t + coupures(c, e, occupation(c, e, g, salle, cons), regle[e] && regle[e].n > 1 ? regle[e].n : 3) * (regle[e] ? 90 : 10);
-    };
-    var N = {}; c.emails.forEach(function (e) { N[e] = note(e); });
-    for (var tour = 0; tour < 12; tour++) {
-      var mieux = false;
-      var essai = function (e, f, faire, defaire) { faire(); var ne = note(e), nf = note(f); if (ne + nf < N[e] + N[f] - 0.01) { N[e] = ne; N[f] = nf; mieux = true; return true; } defaire(); return false; };
-      jours.forEach(function (d) {
-        c.emails.forEach(function (f) {
-          var e = (cons[d] || [])[0]; if (!e || e === f || imposee(e, d) || !ok(f, d)) return;
-          essai(e, f, function () { retire(e, d); pose(f, d); }, function () { retire(f, d); pose(e, d); });
-        });
-      });
-      jours.forEach(function (d1, i1) {
-        jours.forEach(function (d2, i2) {
-          if (i2 <= i1) return; var e = (cons[d1] || [])[0], f = (cons[d2] || [])[0];
-          if (!e || !f || e === f || imposee(e, d1) || imposee(f, d2) || !ok(f, d1) || !ok(e, d2)) return;
-          essai(e, f, function () { retire(e, d1); pose(f, d1); retire(f, d2); pose(e, d2); }, function () { retire(f, d1); pose(e, d1); retire(e, d2); pose(f, d2); });
-        });
-      });
-      if (!mieux) break;
-    }
-    return cons;
-  }
 
   // ---------- Contrôle des règles a posteriori ----------
   function controler(c, g, salle, cons) {
@@ -1045,161 +875,8 @@ var Engine = (function () {
     return cost;
   }
 
-  /** Ajustement : on déplace ou on échange des gardes une à une tant que le planning s'améliore
-   *  (équilibre, souhaits, règles), sans jamais casser un repos de garde, un jour posé ou la règle salle/garde. */
-  function ajuster(c, g, salle, gImp, rnd, maxPasses) {
-    var k = cout(c, g, salle), passes = 0, ameliore = true;
-    var libre = function (e, d) { var i = c.idx[d], save = g[d]; g[d] = ''; var b = bloque(c, e, d, i, g, salle) || violGarde(c, e, d, i, nouvSt()).dure > 0 && c.rp[e].some(function (r) { return r.force !== 'souple' && (r.type === 'jours_interdits' || r.type === 'pas_garde_date'); }); g[d] = save; return !b; };
-    var jours = c.days.filter(function (d) { return !gImp[d]; });
-    while (ameliore && passes < (maxPasses || 6)) {
-      ameliore = false; passes++;
-      var ordre = jours.slice().sort(function () { return rnd() - 0.5; });
-      // a) donner une garde à quelqu'un d'autre
-      ordre.forEach(function (d) {
-        var e = g[d];
-        c.emails.forEach(function (f) {
-          if (f === e || g[d] !== e || !libre(f, d)) return;
-          g[d] = f; var k2 = cout(c, g, salle);
-          if (k2 < k - 0.01) { k = k2; e = f; ameliore = true; } else g[d] = e;
-        });
-      });
-      // c) changer le titulaire d'une semaine de salle, ou échanger deux semaines de salle entières
-      var semOk = function (e, w) { return w.jours.every(function (d) { var i = c.idx[d], v = c.days[i - 1], n = c.days[i + 1];
-        return !jourPris(c, e, d) && !(v && g[v] === e) && !(g[d] === e && n && isSalleDay(n, c.fer)); }); };
-      var poseSem = function (w, e) {
-        var av = w.jours.map(function (d) { return salle[d]; }), sa = samediDe(c, w); av.sa = sa; av.gs = sa ? g[sa] : '';
-        w.jours.forEach(function (d) { salle[d] = e; });
-        if (sa && !gImp[sa] && c.cfg.samediParSalle !== 'non' && g[sa] !== e) { g[sa] = ''; g[sa] = bloque(c, e, sa, c.idx[sa], g, salle) ? av.gs : e; }
-        return av;
-      };
-      var remet = function (w, av) { w.jours.forEach(function (d, k) { salle[d] = av[k]; }); if (av.sa) g[av.sa] = av.gs; };
-      c.weeks.forEach(function (w1) {
-        c.emails.forEach(function (f) {
-          if (!semOk(f, w1)) return;
-          var av1 = poseSem(w1, f), k2 = cout(c, g, salle);
-          if (k2 < k - 0.01) { k = k2; ameliore = true; return; }
-          remet(w1, av1);
-          c.weeks.forEach(function (w2) {
-            if (w2 === w1) return; var t2 = salle[w2.jours[0]], t1 = av1[0];
-            if (!t1 || t2 !== f || !semOk(t1, w2)) return;
-            var a1 = poseSem(w1, f), a2 = poseSem(w2, t1), k3 = cout(c, g, salle);
-            if (k3 < k - 0.01) { k = k3; ameliore = true; } else { remet(w2, a2); remet(w1, a1); }
-          });
-        });
-      });
-      // d) week-ends : donner vendredi + dimanche au même interne, ou échanger ces deux gardes entre deux week-ends
-      var WE = c.weeks.map(function (w) { return [addDays(w.lundi, 4), addDays(w.lundi, 6)]; }).filter(function (x) { return c.idx[x[1]] != null && !gImp[x[0]] && !gImp[x[1]]; });
-      var poseWE = function (x, e) { g[x[0]] = ''; g[x[1]] = ''; if (bloque(c, e, x[0], c.idx[x[0]], g, salle) || bloque(c, e, x[1], c.idx[x[1]], g, salle)) return false; g[x[0]] = e; g[x[1]] = e; return true; };
-      WE.forEach(function (x) {
-        c.emails.forEach(function (e) {
-          var a0 = g[x[0]], a1 = g[x[1]]; if (a0 === e && a1 === e) return;
-          if (poseWE(x, e)) { var k2 = cout(c, g, salle); if (k2 < k - 0.01) { k = k2; ameliore = true; return; } }
-          g[x[0]] = a0; g[x[1]] = a1;
-          WE.forEach(function (y) {
-            if (y === x || g[y[0]] !== e || g[y[1]] !== e || !a1) return; var f = a1;
-            if (poseWE(y, f) && poseWE(x, e)) { var k3 = cout(c, g, salle); if (k3 < k - 0.01) { k = k3; ameliore = true; a0 = e; a1 = e; return; } }
-            g[x[0]] = a0; g[x[1]] = a1; g[y[0]] = e; g[y[1]] = e;
-          });
-        });
-      });
-      // b) échanger deux gardes entre deux internes
-      ordre.forEach(function (d1) {
-        ordre.forEach(function (d2) {
-          var e1 = g[d1], e2 = g[d2];
-          if (d1 >= d2 || !e1 || !e2 || e1 === e2) return;
-          g[d1] = ''; g[d2] = '';
-          var ok = !bloque(c, e2, d1, c.idx[d1], g, salle) && (g[d1] = e2, !bloque(c, e1, d2, c.idx[d2], g, salle));
-          g[d1] = e1; g[d2] = e2;
-          if (!ok) return;
-          g[d1] = e2; g[d2] = e1; var k2 = cout(c, g, salle);
-          if (k2 < k - 0.01) { k = k2; ameliore = true; } else { g[d1] = e1; g[d2] = e2; }
-        });
-      });
-    }
-    return k;
-  }
 
-  /** Semaines de salle coupées : on reconstruit la semaine entière (titulaire de salle + gardes, du dimanche précédent au dimanche)
-   *  en essayant toutes les répartitions possibles. Au plus 2 jours de remplacement ; on garde la meilleure si le planning s'améliore. */
-  function recoudre(c, g, salle, gImp) {
-    var k = cout(c, g, salle);
-    c.weeks.forEach(function (w) {
-      var S = w.jours, sam = samediDe(c, w), coupee = S.some(function (d) { return !salle[d] || salle[d] !== salle[S[0]]; }) || (sam && c.cfg.samediParSalle !== 'non' && g[sam] !== salle[S[0]]) || absentSemaine(c, salle[S[0]], w); if (!coupee) return;
-      var i0 = c.idx[S[0]], js = c.days.slice(Math.max(0, i0 - 1), i0 + 7).filter(function (d) { return d < S[0] || lundi(d) === w.lundi; });
-      var avG = js.map(function (d) { return g[d]; }), avS = S.map(function (d) { return salle[d]; }), bG = avG.slice(), bS = avS.slice(), bV = null;
-      var cnt = {}; avS.forEach(function (x) { if (x) cnt[x] = (cnt[x] || 0) + 1; });
-      var dispo = function (x, d) { var i = c.idx[d], v = c.days[i - 1], nx = c.days[i + 1];
-        return !jourPris(c, x, d) && !(v && g[v] === x) && !(g[d] === x && nx && isSalleDay(nx, c.fer)); };
-      // si le titulaire change, on essaie aussi de lui reprendre une autre de ses semaines, pour garder le même nombre de semaines de salle
-      var cand = c.emails.map(function (t) {
-        var va = [null];
-        c.weeks.forEach(function (w2) { if (w2 !== w && w2.jours.every(function (d) { return salle[d] === t; })) Object.keys(cnt).forEach(function (x) {
-          if (x !== t && w2.jours.every(function (d) { return dispo(x, d); })) va.push({ w: w2, e: x, t: t }); }); });
-        return { t: t, va: va };
-      });
-      S.forEach(function (d) { salle[d] = ''; }); js.forEach(function (d) { if (!gImp[d]) g[d] = ''; });
-      var feuilles = 0;
-      var evaluer = function () {
-        feuilles++;
-        cand.forEach(function (o) {
-          var rempl = 0;
-          for (var n = 0; n < S.length; n++) {
-            var d = S[n], x = dispo(o.t, d) ? o.t : '';
-            if (!x) { if (++rempl > 2) break; x = c.emails.filter(function (y) { return dispo(y, d); })[0] || ''; }
-            salle[d] = x;
-          }
-          if (rempl <= 2) o.va.forEach(function (va) {
-            if (va) { if (!va.w.jours.every(function (d) { return dispo(va.e, d); })) return; va.w.jours.forEach(function (d) { salle[d] = va.e; }); }
-            var v = cout(c, g, salle);
-            if (v < k - 0.01) { k = v; bV = va; bG = js.map(function (d) { return g[d]; }); bS = S.map(function (d) { return salle[d]; }); }
-            if (va) va.w.jours.forEach(function (d) { salle[d] = va.t; });
-          });
-          S.forEach(function (d) { salle[d] = ''; });
-        });
-      };
-      var poser = function (n) {
-        if (feuilles > 600) return;
-        if (n === js.length) return evaluer();
-        var d = js[n]; if (gImp[d]) return poser(n + 1);
-        c.emails.forEach(function (e) { if (bloque(c, e, d, c.idx[d], g, salle)) return; g[d] = e; poser(n + 1); g[d] = ''; });
-      };
-      poser(0);
-      if (bV) bV.w.jours.forEach(function (d) { salle[d] = bV.e; });
-      js.forEach(function (d, i) { g[d] = bG[i]; }); S.forEach(function (d, i) { salle[d] = bS[i]; });
-    });
-    return k;
-  }
 
-  /** Trous (garde ou salle sans personne) : on essaie toutes les combinaisons sur les jours autour du trou. */
-  function boucher(c, g, salle) {
-    var E = c.emails.concat(['']);
-    var valide = function (lo, hi) {
-      for (var i = Math.max(0, lo); i <= Math.min(c.days.length - 1, hi); i++) {
-        var d = c.days[i], e = g[d];
-        if (e) { var s = statut(c.saisies, e, d); if (s === 'indispo' || s === 'pas_garde' || (c.type[d] !== 'nuit' && jourPris(c, e, d))) return false;
-          var sv = g[d]; g[d] = ''; var b = bloque(c, e, d, i, g, salle); g[d] = sv; if (b) return false; }
-        var x = salle[d];
-        if (x) { if (jourPris(c, x, d)) return false; if (i > 0 && g[c.days[i - 1]] === x) return false; }
-      }
-      return true;
-    };
-    c.days.forEach(function (d, i) {
-      if (g[d] && salle[d] !== '') return;
-      var gd = c.days.slice(Math.max(0, i - 1), i + 3), sd = c.days.slice(Math.max(0, i - 1), i + 2).filter(function (x) { return salle[x] != null; });
-      var avG = gd.map(function (x) { return g[x]; }), avS = sd.map(function (x) { return salle[x]; });
-      var best = cout(c, g, salle), bestG = avG.slice(), bestS = avS.slice();
-      var essaiS = function (k) {
-        if (k === sd.length) { if (!valide(i - 2, i + 4)) return; var v = cout(c, g, salle); if (v < best - 0.01) { best = v; bestG = gd.map(function (x) { return g[x]; }); bestS = sd.map(function (x) { return salle[x]; }); } return; }
-        E.forEach(function (e) { salle[sd[k]] = e; essaiS(k + 1); });
-      };
-      var essaiG = function (k) {
-        if (k === gd.length) return essaiS(0);
-        E.forEach(function (e) { g[gd[k]] = e; if (e && k > 0 && g[gd[k - 1]] === e) return; essaiG(k + 1); });
-      };
-      essaiG(0);
-      gd.forEach(function (x, k) { g[x] = bestG[k]; }); sd.forEach(function (x, k) { salle[x] = bestS[k]; });
-    });
-  }
 
   // ---------- Semaines off ----------
   // Chaque interne a droit à un nombre minimum de semaines entièrement libres (lundi → dimanche).
@@ -1238,26 +915,6 @@ var Engine = (function () {
     }
     return off;
   }
-  /** Les semaines off choisies par le calcul ne doivent pas empêcher les règles de salle : on les déplace si ça permet
-   *  que l'interne de salle fasse son samedi et ne soit pas coupé. */
-  function placerOff(cfg, emails, saisies, regles, off, exclus) {
-    var note = function (o) { var c = contexte(cfg, emails, avecOff(saisies, o), regles); return plansSalle(c, rng(7), 120)[0].k; };
-    var L = lundisPleins(cfg), k = note(off), t0 = Date.now(), mieux = true;
-    var gene = function (e, l) { return emails.some(function (x) { return (off[x] || []).indexOf(l) >= 0 || absJours(saisies, x, l) >= 5; }) || (exclus && exclus[e + '|' + l])
-      || (l === L[0] && (regles || []).some(function (r) { return r.qui === e && r.type === 'pas_off_debut' && r.actif !== false; })); };
-    for (var tour = 0; tour < 2 && mieux; tour++) { mieux = false;
-      emails.forEach(function (e) { (off[e] || []).slice().forEach(function (l0) {
-        var pos = off[e].indexOf(l0), best = l0, bk = k;
-        L.forEach(function (l) {
-          if (Date.now() - t0 > 12000 || gene(e, l)) return;
-          if (off[e].some(function (m) { return m !== l0 && Math.abs(L.indexOf(m) - L.indexOf(l)) < 3; }) || L.some(function (m) { return absJours(saisies, e, m) >= 5 && Math.abs(L.indexOf(m) - L.indexOf(l)) < 3; })) return;
-          off[e][pos] = l; var k2 = note(off) - 60 * (absJours(saisies, e, l) - absJours(saisies, e, l0)); if (k2 < bk - 200) { bk = k2; best = l; }
-        });
-        off[e][pos] = best; if (best !== l0) { k = note(off); mieux = true; }
-      }); });
-    }
-    return off;
-  }
   function avecOff(saisies, off) {
     var s2 = {};
     Object.keys(saisies || {}).forEach(function (e) { s2[e] = {}; Object.keys(saisies[e]).forEach(function (d) { s2[e][d] = saisies[e][d]; }); });
@@ -1265,96 +922,39 @@ var Engine = (function () {
     return s2;
   }
 
-  function generer(cfg, emails, saisies, regles, opts) {
-    opts = opts || {};
-    var exclus = {}, res = null, off = null, meilleur = null, seed0 = opts.seed || 5; // mêmes souhaits = même planning
-    for (var tentative = 0; tentative < 5; tentative++) {
-      off = {}; emails.forEach(function (e) { off[e] = []; }); // les semaines off sont cherchées en même temps que les gardes, plus figées avant
-      // plusieurs recherches complètes, on garde la meilleure (45 s au plus)
-      res = null; var nR = tentative ? 1 : (opts.relances || 60), td = Date.now(), vusO = {}, offs = [off], meilleurO = 0;
-      if (false) { // variantes : on interdit tour à tour une des semaines off choisies par le calcul
-        var deja = {}; deja[JSON.stringify(off)] = 1;
-        Object.keys(off).forEach(function (e) { off[e].forEach(function (l) { var x2 = {}; x2[e + '|' + l] = 1;
-          var o2 = placerOff(cfg, emails, saisies, regles, choisirOff(cfg, emails, saisies, regles, x2), x2), id = JSON.stringify(o2); if (!deja[id]) { deja[id] = 1; offs.push(o2); } }); });
-        offs = offs.slice(0, 4); td = Date.now();
-      }
-      var cx = contexte(cfg, emails, avecOff(saisies, off), regles), pool = plansSalle(cx, rng(7), 3000), kP = pool[0].k; pool = pool.filter(function (p) { return p.k <= kP + 60000; });
-      for (var rl = 0; rl < nR && (rl === 0 || Date.now() - td < (opts.duree || 120000) * rl / (rl + 1)); rl++) {
-        var io = rl < offs.length ? rl : meilleurO, offR = offs[io], vus = vusO[io] = vusO[io] || [];
-        var rs = generer1(cfg, emails, avecOff(saisies, offR), regles, Object.assign({}, opts, { seed: !opts.seed && !tentative && !rl ? 41388 : seed0 + tentative * 7919 + rl * 1543, // 1re recherche toujours identique : une relance ne peut pas faire moins bien
-          essais: opts.essais || 60, voisinage: true, ctx: cx, plansFixes: rl * 40 < pool.length ? pool.slice(rl * 40, rl * 40 + 40) : voisins(cx, vus, rng(seed0 + rl * 977)) }));
-        rs.tops.forEach(function (t) { var id = t.plan.q.join(), v = vus.filter(function (x) { return x.id === id; })[0]; if (!v) vus.push({ id: id, k: t.k, plan: t.plan }); else if (t.k < v.k) v.k = t.k; });
-        vus.sort(function (a, b) { return a.k - b.k; }); delete rs.tops; // les relances suivantes creusent les deux meilleures répartitions de salle
-        rs.off = offR; if (!res || rs.k < res.k) { res = rs; meilleurO = io; }
-      }
-      off = res.off;
-      // trous (garde ou salle sans personne) dans ou autour d'une semaine off choisie → on retire cette semaine et on recommence
-      var trous = Object.keys(res.gardes).filter(function (d) { return !res.gardes[d].length; }).concat(Object.keys(res.salle).filter(function (d) { return res.salle[d] === ''; }));
-      var fautif = [];
-      trous.forEach(function (d) { Object.keys(off).forEach(function (e) { off[e].forEach(function (l) { if (d >= addDays(l, -2) && d <= addDays(l, 8)) fautif.push(e + '|' + l); }); }); });
-      var nTrous = trous.reduce(function (n, d) { return n + (facultative(d, feries(cfg)) && res.salle[d] !== '' ? 1 : 10); }, 0);
-      if (!meilleur || nTrous < meilleur.n) meilleur = { n: nTrous, res: res };
-      if (!trous.length) break;
-      // trou loin des semaines off : on relance simplement un autre tirage
-      fautif.forEach(function (k) { exclus[k] = 1; });
-    }
-    var r = meilleur.res; delete r.k; r.off = {}; // semaines entièrement libres du planning retenu
-    emails.forEach(function (e) { r.off[e] = lundisPleins(cfg).filter(function (l) {
-      for (var k = 0; k < 7; k++) { var d = addDays(l, k), v = addDays(d, -1); if ((r.gardes[d] || [])[0] === e || r.salle[d] === e || (r.consult[d] || []).indexOf(e) >= 0 || (k > 0 && (r.gardes[v] || [])[0] === e)) return false; }
-      return absJours(saisies, e, l) < 5; }); });
-    return r;
-  }
 
-  /** Répartitions de salle proches des meilleures déjà trouvées : une semaine change de titulaire, ou deux semaines sont échangées. */
-  function voisins(c, vus, rnd) {
-    var connus = {}, out = vus.slice(0, 6).map(function (v) { return v.plan; }); vus.forEach(function (v) { connus[v.id] = 1; });
-    var refus = function (e, w) { return refuseSalle(c, e, w) || w.jours.filter(function (d) { return jourPris(c, e, d); }).length > 2; };
-    for (var n = 0; n < 400 && out.length < 13; n++) {
-      var q = vus[rnd() < 0.7 ? 0 : Math.floor(rnd() * Math.min(4, vus.length))].plan.q.slice(), nb = rnd() < 0.3 ? 2 : 1;
-      while (nb--) { var i = Math.floor(rnd() * q.length), j = Math.floor(rnd() * q.length);
-        if (rnd() < 0.5) { var x = q[i]; q[i] = q[j]; q[j] = x; } else q[i] = c.emails[Math.floor(rnd() * c.emails.length)]; }
-      var id = q.join(); if (connus[id] || c.weeks.some(function (w, k) { return q[k] === q[k - 1] || q[k] === q[k - 2]; }) || c.weeks.some(function (w, k) { return q[k] !== vus[0].plan.q[k] && refus(q[k], w); })) continue;
-      connus[id] = 1; out.push({ k: 0, q: q });
-    }
+
+
+  /** Contrôle des règles d'équilibre et de salle : [{ regle, ok, detail }]. Les désistements ne comptent pas (garde rendue à celui qui l'avait). */
+  function bilanRegles(c, g, salle, cons, orig) {
+    var E = c.emails, vac = datesVacantes(c), nom = c.nom || function (e) { return e; }, out = [];
+    var qui = function (d) { return (orig && orig[d]) || g[d] || ''; };
+    var compte = function (f) { return E.map(function (e) { return c.days.filter(function (d) { return !vac[d] && qui(d) === e && f(d); }).length; }); };
+    var ec = function (v) { return Math.max.apply(null, v) - Math.min.apply(null, v); }, som = function (v) { return v.reduce(function (a, b) { return a + b; }, 0); };
+    var liste = function (v, u, L) { return (L || E).map(function (e, i) { return nom(e) + ' ' + v[i] + (u || ''); }).join(' · '); };
+    var al = E.some(function (e) { return c.rp[e].some(function (r) { return r.type === 'allege'; }); });
+    var egal = function (t, v) { out.push({ regle: t, ok: al || ec(v) <= (som(v) % E.length ? 1 : 0), detail: liste(v) }); };
+    egal('Autant de gardes chacun', compte(function () { return true; }));
+    egal('Autant de vendredis chacun', compte(function (d) { return dow(d) === 5 && c.type[d] === 'nuit'; }));
+    egal('Autant de dimanches chacun', compte(function (d) { return dow(d) === 0; }));
+    var v24 = compte(function (d) { return c.type[d] !== 'nuit'; }); out.push({ regle: 'Gardes de 24 h équilibrées au mieux (écart de 2 au plus)', ok: ec(v24) <= 2, detail: liste(v24) });
+    var L = E.filter(function (e) { return !sansConsult(c, e); }), h = L.map(function (e) { var t = 0; c.days.forEach(function (d) { if (qui(d) === e && !vac[d]) t += c.type[d] === 'nuit' ? H_N : H_24; if (salle[d] === e) t += H_J; if ((cons[d] || []).indexOf(e) >= 0) t += H_J; }); return t; });
+    out.push({ regle: 'Total d\'heures à 10 h près (internes qui font de la consultation)', ok: ec(h) <= ECART_H, detail: liste(h, ' h', L) });
+    var bas = Math.floor(c.weeks.length / E.length), tit = {};
+    c.weeks.forEach(function (w) { var n = {}, t = '', m = 0; w.jours.forEach(function (d) { var e = salle[d]; if (e) { n[e] = (n[e] || 0) + 1; if (n[e] > m) { m = n[e]; t = e; } } }); tit[w.lundi] = t; });
+    var ns = E.map(function (e) { return c.weeks.filter(function (w) { return tit[w.lundi] === e; }).length; });
+    out.push({ regle: 'Semaines de salle', ok: E.every(function (e, i) { var moins = c.rp[e].some(function (r) { return r.type === 'moins_salle'; }); return ns[i] >= bas && ns[i] <= bas + (moins || c.weeks.length % E.length === 0 ? 0 : 1); }), detail: liste(ns) });
+    var ks = c.weeks.filter(function (w) { var d = samediDe(c, w); return d && !vac[d] && tit[w.lundi] && qui(d) !== tit[w.lundi]; });
+    if (c.cfg.samediParSalle !== 'non') out.push({ regle: 'Samedi fait par l\'interne de salle de la semaine', ok: !ks.length, detail: ks.length ? ks.map(function (w) { return 'pas le ' + frDate(samediDe(c, w)); }).join(', ') : 'tous les samedis' });
+    var ab = 0, pg = [], cg = E.map(function () { return 0; });
+    c.days.forEach(function (d) { var e = g[d]; E.forEach(function (x) { if (jourPris(c, x, d) && (salle[d] === x || (cons[d] || []).indexOf(x) >= 0 || (e === x && (c.type[d] !== 'nuit' || statut(c.saisies, x, d) === 'indispo')))) ab++; });
+      if (e && statut(c.saisies, e, d) === 'pas_garde') pg.push(nom(e) + ' le ' + frDate(d)); if (e && (cons[d] || []).indexOf(e) >= 0) cg[E.indexOf(e)]++; });
+    out.push({ regle: 'Absences respectées', ok: !ab, detail: ab ? ab + ' jour(s) à corriger' : 'toutes' });
+    var acc = pg.length && c.days.every(function (d) { var e = g[d]; return !e || statut(c.saisies, e, d) !== 'pas_garde' || c.rp[e].some(function (r) { return r.type === 'garde_imposee' && r.date === d; }); });
+    out.push({ regle: '« Pas de garde » respectés', ok: !pg.length || acc, detail: pg.length ? pg.join(', ') + (acc ? ' (gardes imposées par une règle)' : '') : 'tous' });
+    var ga = Object.keys(vac).filter(function (d) { return c.idx[d] != null; }); if (ga.length) out.push({ regle: 'Garde laissée vacante', ok: ga.every(function (d) { return !g[d]; }), detail: ga.map(frDate).join(', ') });
+    out.push({ regle: 'Consultation puis garde le même jour, seulement si nécessaire', ok: true, detail: liste(cg.filter(function (x, i) { return L.indexOf(E[i]) >= 0; }), '', L) });
     return out;
-  }
-
-  /** Génère salle + gardes : nombreux essais aléatoires, on garde le meilleur, puis on l'ajuste. */
-  function generer1(cfg, emails, saisies, regles, opts) {
-    opts = opts || {};
-    var c = opts.ctx || contexte(cfg, emails, saisies, regles), gImp0 = gardesImposees(c);
-    // le samedi 24 h est donné d'office à l'interne de salle de la semaine : la recherche ne porte que sur les autres gardes
-    var impDe = function (plan) { var gi = Object.assign({}, gImp0); if (cfg.samediParSalle !== 'non') c.weeks.forEach(function (w, i) { var sa = samediDe(c, w); if (sa && !gi[sa] && plan.q[i] && !samediImpossible(c, plan.q[i], w)) gi[sa] = plan.q[i]; }); return gi; };
-    var essais = opts.essais || 300, seed = opts.seed || (Date.now() % 100000), best = null, top = [];
-    var plans = opts.plansFixes || plansSalle(c, rng(seed + 17)).slice(0, 14); essais = Math.max(essais, plans.length * 2);
-    for (var r = 0; r < essais; r++) {
-      var rnd = rng(seed + r * 7919);
-      var salle = salleDepuis(c, plans[r % plans.length].q), gImp = impDe(plans[r % plans.length]);
-      var g = placerGardes(c, salle, rnd, gImp);
-      remplacer(c, salle, g);
-      var k = cout(c, g, salle);
-      var np = r % plans.length; if (!top[np] || k < top[np].k) top[np] = { k: k, g: g, salle: salle, plan: plans[np], gi: gImp };
-    }
-    // on ajuste le meilleur essai de chaque répartition de salle et on garde le meilleur résultat
-    // 1) recherche courte sur chaque répartition  2) recherche longue sur les deux meilleures  3) finitions
-    top = top.filter(Boolean); var rr = rng(seed + 3), NR = opts.recuit || 60000;
-    top.forEach(function (t) { t.k = recuit(c, t.g, t.salle, t.gi, rr, Math.round(NR / 2)); });
-    top.sort(function (a, b) { return a.k - b.k; });
-    top.slice(0, opts.voisinage ? 2 : 4).forEach(function (t) {
-      t.k = recuit(c, t.g, t.salle, t.gi, rr, Math.round(NR * 1.5)); boucher(c, t.g, t.salle); t.k = ajuster(c, t.g, t.salle, t.gi, rr, opts.passes);
-      recoudre(c, t.g, t.salle, t.gi); t.k = ajuster(c, t.g, t.salle, t.gi, rr, opts.passes);
-      if (!best || t.k < best.k) best = t;
-    });
-    // finition : petites secousses autour du meilleur planning trouvé
-    for (var fi = 0; fi < (opts.voisinage ? 2 : 6); fi++) {
-      var cp = { g: Object.assign({}, best.g), salle: Object.assign({}, best.salle), plan: best.plan, gi: best.gi };
-      cp.k = recuit(c, cp.g, cp.salle, cp.gi, rr, NR, 300 + 200 * fi); if (cp.k < best.k - 0.01) best = cp;
-    }
-    if (opts.trace) opts.trace(best.k);
-    var gardes = {};
-    Object.keys(best.g).forEach(function (d) { gardes[d] = best.g[d] ? [best.g[d]] : []; });
-    var consult = placerConsult(c, best.g, best.salle, rng(seed + 1));
-    return { gardes: gardes, salle: best.salle, consult: consult, k: best.k, tops: top.map(function (t) { return { k: t.k, plan: t.plan }; }) };
   }
 
   /** Déduit la journée de chacun et les compteurs. aff = { gardes: {date: [email]}, salle: {date: email} } */
@@ -1362,7 +962,7 @@ var Engine = (function () {
     var emails = internes.map(function (i) { return i.email; });
     var c = contexte(cfg, emails, saisies, regles), nomDe = {};
     internes.forEach(function (i) { nomDe[i.email] = i.nom; });
-    var nom = function (e) { return nomDe[e] || e; };
+    var nom = c.nom = function (e) { return nomDe[e] || e; };
     var g = {}, salle = {}, cons = aff.consult || {}, offJ = {}, orig = aff.origine || {};
     Object.keys(aff.off || {}).forEach(function (e) { (aff.off[e] || []).forEach(function (l) { for (var k = 0; k < 7; k++) offJ[e + '|' + addDays(l, k)] = 1; }); });
     c.days.forEach(function (d) {
@@ -1400,14 +1000,17 @@ var Engine = (function () {
           else { st.dimanches++; st.gardes += 2; }
           if (s === 'eviter') st.eviter++;
           if (s === 'indispo' || (t !== 'nuit' && jourPris(c, e, d))) alertes.push({ date: d, type: 'conflit', msg: nom(e) + ' est de garde un jour posé « Ne pas travailler »' });
-          if (s === 'pas_garde') alertes.push({ date: d, type: 'conflit', msg: nom(e) + ' est de garde un jour posé « Pas de garde »' });
+          if (s === 'pas_garde') { var voulu = c.rp[e].some(function (r) { return r.type === 'garde_imposee' && r.date === d; });
+            alertes.push({ date: d, type: voulu ? 'info' : 'conflit', msg: nom(e) + ' est de garde un jour posé « Pas de garde »' + (voulu ? ' (garde imposée par une règle)' : '') }); }
           if (veille === e) alertes.push({ date: d, type: 'conflit', msg: nom(e) + ' enchaîne deux gardes (pas de repos de garde)' });
         }
         if (enSalle) {
           st.joursSalle++;
           if (veille === e) alertes.push({ date: d, type: 'conflit', msg: nom(e) + ' est en salle sur son repos de garde' });
           if (jourPris(c, e, d)) alertes.push({ date: d, type: 'conflit', msg: nom(e) + ' est en salle un jour posé « Ne pas travailler »' });
-          if (enGarde && i + 1 < c.days.length && isSalleDay(c.days[i + 1], c.fer)) alertes.push({ date: d, type: 'conflit', msg: nom(e) + ' fait la salle puis la garde alors que le lendemain est travaillé' });
+          if (enGarde && i + 1 < c.days.length && isSalleDay(c.days[i + 1], c.fer)) alertes.push(salle[c.days[i + 1]] === e
+            ? { date: d, type: 'conflit', msg: nom(e) + ' fait la salle puis la garde alors que le lendemain est travaillé' }
+            : { date: d, type: 'info', msg: nom(e) + ' fait la salle puis la garde ; repos le lendemain, la salle est remplacée' });
         }
         if (enSalle && enGarde) code = 'SG';
         else if (enCons && enGarde) code = 'CG';
@@ -1471,17 +1074,9 @@ var Engine = (function () {
       if (i - der < 3) alertes.push({ date: w.lundi, type: 'regle', msg: 'Semaines de salle trop rapprochées pour ' + nom(e) + ' (moins de 2 semaines entre les deux)' }); der = i; }); });
     // équilibre obligatoire : alerte si l'écart dépasse 1.
     // Les désistements et reprises volontaires ne comptent pas : on juge les gardes telles qu'elles ont été attribuées.
-    var aj = {}, volontaire = Object.keys(orig).length > 0;
-    emails.forEach(function (e) { aj[e] = { nuits: 0, h24: 0, total: 0 }; });
-    Object.keys(orig).forEach(function (d) { var k = c.type[d] === 'nuit' ? 'nuits' : 'h24', o = orig[d], n = g[d];
-      if (o === n) return; if (aj[o]) { aj[o][k]++; aj[o].total++; } if (aj[n]) { aj[n][k]--; aj[n].total--; } });
-    [['nuits', 'nuits'], ['h24', 'gardes de 24 h (samedi, dimanche, férié)'], ['total', 'gardes au total']].forEach(function (x) {
-      var v = emails.map(function (e) { var s = stats[e], adj = 0; c.rp[e].forEach(function (r) { if (r.type === 'allege' && (x[0] === 'nuits' || x[0] === 'total')) adj += (r.n > 0 ? +r.n : 3); }); return (x[0] === 'total' ? s.nuits + s.samedis + s.dimanches + s.feries : x[0] === 'h24' ? s.samedis + s.dimanches + s.feries : s[x[0]]) + aj[e][x[0]] + adj; });
-      var mx = Math.max.apply(null, v), mn = Math.min.apply(null, v);
-      if (mx - mn > 1) { var eM = emails[v.indexOf(mx)], em = emails[v.indexOf(mn)], reel = function (e) { var s = stats[e]; return (x[0] === 'total' ? s.nuits + s.samedis + s.dimanches + s.feries : x[0] === 'h24' ? s.samedis + s.dimanches + s.feries : s[x[0]]) + aj[e][x[0]]; };
-        var al = [eM, em].some(function (e) { return c.rp[e].some(function (r) { return r.type === 'allege'; }); });
-        alertes.push({ date: '', type: 'regle', msg: 'Équilibre non respecté : ' + nom(eM) + ' ' + reel(eM) + ' ' + x[1] + ', ' + nom(em) + ' ' + reel(em) + (al ? ' (en tenant compte de la charge allégée)' : '') + (volontaire ? ' (hors désistements)' : '') }); }
-    });
+    var volontaire = Object.keys(orig).length > 0;
+    var bilan = bilanRegles(c, g, salle, cons, orig);
+    bilan.forEach(function (b) { if (!b.ok) alertes.push({ date: '', type: 'regle', msg: b.regle + ' : ' + b.detail + (volontaire ? ' (hors désistements)' : '') }); });
     emails.forEach(function (e) { var run = 0, st = stats[e];
       var fin = function () { if (run >= 3) st.offLongs++; if (run > st.offMax) st.offMax = run; run = 0; };
       jours.forEach(function (j) { var k = j.codes[e]; if (k === 'L' || k === 'A' || k === 'O') run++; else fin(); }); fin();
@@ -1493,7 +1088,7 @@ var Engine = (function () {
     controler(c, g, salle, cons).forEach(function (v) {
       alertes.push({ date: v.date || '', type: v.force === 'souple' ? 'preference' : 'regle', msg: (v.force === 'souple' ? 'Préférence non respectée — ' : 'Règle non respectée — ') + decrire(v.regle, nom) + (v.regle.qui === '*' ? ' (' + nom(v.email) + ')' : '') });
     });
-    return { jours: jours, stats: stats, alertes: alertes, titulaires: titulaire };
+    return { jours: jours, stats: stats, alertes: alertes, titulaires: titulaire, bilan: bilan };
   }
 
 
@@ -1541,6 +1136,204 @@ var Engine = (function () {
     var deja = {};
     deriver(cfg, internes, saisies, avant, regles).alertes.forEach(function (a) { deja[cle(a)] = 1; });
     return deriver(cfg, internes, saisies, apres, regles).alertes.filter(function (a) { return a.type === 'conflit' && !deja[cle(a)]; });
+  }
+
+  // ---------- Calcul v14 : gardes, consultations et remplacements de salle cherchés ensemble ----------
+  // Ordre des règles : absences, puis garde et salle pourvues, samedi par l'interne de salle, « pas de garde »,
+  // autant de gardes, de vendredis et de dimanches chacun, heures à 10 h près, consultation, puis les souhaits.
+  var H_J = 9, H_N = 15, H_24 = 24, ECART_H = 10;
+  /** Dates où personne n'est de garde (règle « Pas de garde à une date » posée pour tous). */
+  function datesVacantes(c) { var v = {}; c.R.forEach(function (r) { if (r.type === 'pas_garde_date' && r.qui === '*' && r.force !== 'souple') v[r.date] = 1; }); return v; }
+  function sansConsult(c, e) { return c.rp[e].some(function (r) { return (r.type === 'pas_consult' && r.force !== 'souple') || r.type === 'bloc'; }); }
+
+  /** Prépare les tableaux utilisés par le calcul (internes et jours numérotés). */
+  function preparer(c, q) {
+    var E = c.emails, D = c.days, nE = E.length, nD = D.length, z = { c: c, nE: nE, nD: nD, q: q }, vac = datesVacantes(c), i, e;
+    z.t = D.map(function (d) { return c.type[d] === 'nuit' ? 0 : c.fer.indexOf(d) >= 0 ? 3 : c.type[d] === 'samedi' ? 1 : 2; });
+    z.dow = D.map(dow); z.ouvre = D.map(function (d) { return isSalleDay(d, c.fer); });
+    z.vac = D.map(function (d) { return !!vac[d]; });
+    var mk = function (f) { return E.map(function (e) { return D.map(function (d, i) { return f(e, d, i); }); }); };
+    z.abs = mk(function (e, d) { return statut(c.saisies, e, d) === 'indispo'; });
+    z.jour = mk(function (e, d) { return jourPris(c, e, d); });
+    z.pg = mk(function (e, d) { return statut(c.saisies, e, d) === 'pas_garde' || c.rp[e].some(function (r) { return r.qui !== '*' && r.force !== 'souple' && ((r.type === 'pas_garde_date' && r.date === d) || (r.type === 'jours_interdits' && (r.jours || []).map(Number).indexOf(dow(d)) >= 0)); }); });
+    z.ev = mk(function (e, d) { return statut(c.saisies, e, d) === 'eviter'; });
+    z.so = mk(function (e, d) { return statut(c.saisies, e, d) === 'souhait'; });
+    z.sc = mk(function (e, d) { return statut(c.saisies, e, d) === 'consult'; });
+    z.court = E.map(function (e) { var a = absIsolees(c, e); return D.map(function (d, i) { return !!a[i]; }); });
+    z.excl = E.map(function (e) { return sansConsult(c, e); });
+    z.reg = E.map(function (e) { var r = c.rp[e].filter(function (r) { return r.type === 'regrouper'; })[0]; return r ? (r.n > 1 ? r.n : 3) : 0; });
+    var regs = z.reg.filter(Boolean), mx = Math.max.apply(null, regs.concat(0)), mn = Math.min.apply(null, regs.concat(99));
+    z.max = z.reg.map(function (n) { return n > 0 && n === mx && mx > mn; }); // celui qui demande le plus de jours off d'affilée
+    var cib = parseInt(c.cfg.semainesOffMin, 10); if (isNaN(cib)) cib = 2; z.off = cib;
+    z.offPlus = E.map(function (e) { return c.rp[e].some(function (r) { return r.type === 'off_plus'; }) ? 1 : 0; });
+    z.pasOff = E.map(function (e) { return c.rp[e].some(function (r) { return r.type === 'pas_off_debut'; }); });
+    z.alle = E.map(function (e) { var n = 0; c.rp[e].forEach(function (r) { if (r.type === 'allege') n += r.n > 0 ? +r.n : 3; }); return n; });
+    z.sem = c.weeks.map(function (w) { return c.idx[w.lundi]; });
+    z.wk = D.map(function (d) { return Math.floor(c.idx[d] / 7); });
+    z.posee = E.map(function (e) { return c.weeks.map(function (w) { return semainePosee(c, e, w.lundi); }); });
+    z.tit = D.map(function () { return -1; }); z.titSem = q.map(function (e) { return E.indexOf(e); });
+    c.weeks.forEach(function (w, k) { w.jours.forEach(function (d) { z.tit[c.idx[d]] = z.titSem[k]; }); });
+    z.imp = D.map(function () { return -1; });
+    if (c.cfg.samediParSalle !== 'non') c.weeks.forEach(function (w, k) { var d = samediDe(c, w), i = c.idx[d], e = z.titSem[k]; if (d && !z.vac[i] && !z.abs[e][i] && !z.jour[e][i] && !z.pg[e][i]) z.imp[i] = e; });
+    c.R.forEach(function (r) { if (r.type === 'garde_imposee' && r.force !== 'souple' && c.idx[r.date] != null && E.indexOf(r.qui) >= 0 && !z.vac[c.idx[r.date]]) z.imp[c.idx[r.date]] = E.indexOf(r.qui); });
+    z.impC = D.map(function () { return -1; });
+    c.R.forEach(function (r) { if (r.type === 'consult_imposee' && r.force !== 'souple' && c.idx[r.date] != null && z.ouvre[c.idx[r.date]]) z.impC[c.idx[r.date]] = E.indexOf(r.qui); });
+    z.regles = c.R.filter(function (r) { return r.type === 'max_gardes' || r.type === 'min_gardes' || r.type === 'max_weekends' || r.type === 'ecart_min'; }).length > 0;
+    // défauts de la répartition de salle elle-même (semaines imposées, nombre de semaines, écart, samedi impossible)
+    var nb = E.map(function () { return 0; }), der = E.map(function () { return -9; }), bas = Math.floor(c.weeks.length / nE); z.fixe = 0;
+    c.weeks.forEach(function (w, k) { var t = z.titSem[k]; nb[t]++; if (k - der[t] < 3) z.fixe += 60000; der[t] = k; if (refuseSalle(c, E[t], w)) z.fixe += 150000; z.fixe += violSalle(c, E[t], w, 0).dure * 100000; });
+    c.R.forEach(function (r) { if (r.type === 'salle_semaine' && r.force !== 'souple') { var k = numSemaine(c, lundi(r.date)); if (k < 99 && E[z.titSem[k]] !== r.qui) z.fixe += 1000000; } });
+    E.forEach(function (x, i) { var m = c.rp[x].some(function (r) { return r.type === 'moins_salle'; }); if (nb[i] < bas) z.fixe += 300000 * (bas - nb[i]); if (nb[i] > bas + (c.weeks.length % nE && !m ? 1 : 0)) z.fixe += 300000 * (nb[i] - bas); });
+    var P = c.P; z.P = P; ['vendredis', 'heures', 'csGarde'].forEach(function (k) { if (P[k] == null) P[k] = 1; });
+    return z;
+  }
+  /** Coût d'un planning : g, s, k = interne de garde, de salle, en consultation pour chaque jour (-1 = personne). */
+  function noter(z, g, s, k, base, detail) {
+    var nE = z.nE, nD = z.nD, P = z.P, x = 0, i, e, a, v = detail || null;
+    x = z.fixe || 0; if (v && x) v.repartition = x;
+    var tot = [], ven = [], dim = [], h24 = [], h = [], cs = [], occ = [];
+    var plus = function (n, quoi) { x += n; if (v) v[quoi] = (v[quoi] || 0) + n; };
+    for (e = 0; e < nE; e++) { tot[e] = z.alle[e]; ven[e] = 0; dim[e] = 0; h24[e] = 0; h[e] = 0; cs[e] = 0; occ[e] = new Uint8Array(nD); }
+    for (i = 0; i < nD; i++) {
+      e = g[i];
+      if (e < 0) { if (!z.vac[i]) plus(900000, 'garde vide'); }
+      else {
+        tot[e]++; h[e] += z.t[i] ? H_24 : H_N; if (z.t[i]) h24[e]++; if (z.t[i] === 2) dim[e]++; if (z.dow[i] === 5 && !z.t[i]) ven[e]++;
+        occ[e][i] = 1; if (i + 1 < nD) occ[e][i + 1] = 1;
+        if (z.abs[e][i] || (z.t[i] && z.jour[e][i])) plus(2000000, 'absence');
+        if (z.pg[e][i] && z.imp[i] !== e) plus(120000, 'pas de garde');
+        if (z.imp[i] >= 0 && z.imp[i] !== e) plus(150000 * P.samedi, 'garde imposée');
+        if (z.ev[e][i]) plus(500 * P.eviter, 'éviter');
+        if (i > 0 && g[i - 1] === e) plus(1500000, 'deux gardes de suite');
+        if (i > 1 && g[i - 2] === e && z.t[i] && z.t[i - 2]) plus(150, 'gardes rapprochées');
+        if (i > 3 && g[i - 2] === e && g[i - 4] === e) plus(150, 'gardes rapprochées');
+        if (i + 1 < nD && z.abs[e][i + 1]) plus(250 * P.veille, 'veille');
+      }
+      if (z.ouvre[i]) {
+        a = s[i];
+        if (a < 0) plus(900000, 'salle vide');
+        else {
+          h[a] += H_J; occ[a][i] = 1;
+          if (z.jour[a][i]) plus(2000000, 'absence');
+          if (i > 0 && g[i - 1] === a) plus(1500000, 'salle en repos');
+          if (g[i] === a && i + 1 < nD && z.ouvre[i + 1]) plus(s[i + 1] === a ? 1500000 : 9000, 'salle puis garde');
+          if (z.ev[a][i]) plus(60 * P.eviter, 'éviter');
+          if (a !== z.tit[i]) plus(9000, 'salle remplacée');
+        }
+        a = k[i];
+        if (a < 0) plus(7000 * P.consult, 'consultation vide');
+        else {
+          h[a] += H_J; cs[a]++; occ[a][i] = 1;
+          if (z.jour[a][i]) plus(2000000, 'absence');
+          if (z.excl[a] || a === s[i] || (i > 0 && g[i - 1] === a)) plus(1500000, 'consultation impossible');
+          if (g[i] === a) plus((z.max[a] ? 900 : 700) * P.csGarde, 'consultation puis garde');
+          if (z.ev[a][i]) plus(90 * P.eviter, 'éviter'); if (z.sc[a][i]) plus(-250, 'souhaits');
+          if (z.impC[i] >= 0 && z.impC[i] !== a) plus(20000, 'consultation imposée');
+        }
+      }
+      for (e = 0; e < nE; e++) if (z.so[e][i] && g[i] !== e) plus(110 * P.souhait, 'souhaits');
+      if (base) { if (base.g[i] !== g[i]) plus(base.p, 'changements'); if (z.ouvre[i]) { if (base.s[i] !== s[i]) plus(base.p * 2, 'changements'); if (base.k[i] !== k[i]) plus(base.p * 0.4, 'changements'); } }
+    }
+    // autant de gardes, de vendredis et de dimanches chacun (écart de 1 seulement quand le compte ne tombe pas juste)
+    var egal = function (n, prix, quoi) { var S = 0, j, m; for (j = 0; j < nE; j++) S += n[j]; m = Math.floor(S / nE); var r = S % nE, d = 0; for (j = 0; j < nE; j++) { if (n[j] < m) d += m - n[j]; if (n[j] > m + (r ? 1 : 0)) d += n[j] - m - (r ? 1 : 0); } if (d) plus(d * prix, quoi); };
+    egal(tot, 30000 * P.equilibre, 'nombre de gardes'); egal(dim, 24000 * P.equilibre, 'dimanches'); egal(ven, 24000 * P.vendredis, 'vendredis');
+    var m24 = 99, x24 = 0, hm = 1e9, hx = 0; for (e = 0; e < nE; e++) { m24 = Math.min(m24, h24[e]); x24 = Math.max(x24, h24[e]); if (!z.excl[e]) { hm = Math.min(hm, h[e]); hx = Math.max(hx, h[e]); } }
+egal(h24, 3500 * P.equilibre, '24 h'); if (x24 - m24 > 2) plus((x24 - m24 - 2) * 12000, '24 h');
+    if (hx > hm) { plus((hx - hm) * 40 * P.heures, 'heures'); if (hx - hm > ECART_H) plus((hx - hm - ECART_H) * 2500 * P.heures, 'heures'); } // les 24 h en plus sont compensées par la charge totale
+    var nS = z.sem.length, w, n, o, der;
+    for (e = 0; e < nE; e++) {
+      var offs = 0, avant = false, suite = 0;
+      for (w = 0; w < nS; w++) {
+        o = z.sem[w]; n = 0; var nc = 0; for (i = 0; i < 7 && o + i < nD; i++) { if (occ[e][o + i] && !(i === 0 && o > 0 && g[o - 1] === e && g[o] !== e && s[o] !== e && k[o] !== e)) n++; if (k[o + i] === e) nc++; }
+        if (nc > 3) plus((nc - 3) * 500, 'consultations groupées');
+        if (!n) { offs++; if (avant && !(z.posee[e][w] && z.posee[e][w - 1])) plus(1500 * P.offSuite, 'semaines off'); if (!w && z.pasOff[e]) plus(12000, 'semaines off'); }
+        avant = !n;
+        if (g[o + 6] === e) { suite++; if (suite === 2) plus(1500 * P.dimanches, 'dimanches de suite'); else if (suite > 2) plus(30000 * P.dimanches, 'dimanches de suite'); } else suite = 0;
+      }
+      if (offs < z.off) plus((z.off - offs) * 12000, 'semaines off'); else if (offs > z.off + z.offPlus[e]) plus((offs - z.off - z.offPlus[e]) * 400, 'semaines off');
+      if (z.max[e]) { // blocs de travail serrés (1 jour au plus entre deux jours travaillés), puis vraies périodes off
+        var dern = -1, trav, trou = 0, deb = -9; for (i = 0; i < nD; i++) { trav = g[i] === e || s[i] === e || k[i] === e || z.court[e][i]; if (!trav) continue;
+          if (dern >= 0) { trou = i - dern - 1; var vrai = trou - (g[dern] === e ? 1 : 0); if (trou > 1) plus(700 * P.regrouper, 'jours regroupés'); if (trou > 1 && vrai < z.reg[e]) plus((z.reg[e] - vrai) * 1500 * P.regrouper + 900 * P.regrouper, 'jours regroupés'); }
+          if (trou > 2 || dern < 0) deb = i; if (z.court[e][i]) deb = -9; else if (deb === i) { var seul = !z.t[i], j2; for (j2 = i + 1; j2 < nD && j2 <= i + 3; j2++) if (g[j2] === e || s[j2] === e || k[j2] === e || z.court[e][j2]) seul = false; if (seul && i > 3 && i < nD - 4) plus(2500 * P.regrouper, 'jours regroupés'); }
+          dern = i; }
+      } else if (z.reg[e]) { // jours off d'affilée : peu de blocs de travail, et pas de petites coupures entre deux
+        var run = 0, vu = false, blocs = 0; for (i = 0; i < nD; i++) { if (occ[e][i] || z.court[e][i]) { if (!i || !(occ[e][i - 1] || z.court[e][i - 1])) blocs++; if (vu && run > 0 && run < z.reg[e]) plus((z.reg[e] - run) * 130 * P.regrouper, 'jours regroupés'); run = 0; vu = true; } else run++; }
+        plus(blocs * 120 * P.regrouper, 'jours regroupés');
+      }
+    }
+    for (w = 0; w < nS; w++) {
+      o = z.sem[w]; if (g[o + 4] >= 0 && g[o + 6] >= 0 && g[o + 4] !== g[o + 6]) plus(100 * P.venDim, 'vendredi et dimanche');
+      var coupe = false; for (i = 0; i < 5; i++) if (z.ouvre[o + i] && s[o + i] !== z.tit[o + i]) coupe = true; if (coupe) plus(14000, 'semaine coupée');
+    }
+    if (v) { v.tot = tot; v.ven = ven; v.dim = dim; v.h24 = h24; v.h = h; v.cs = cs; }
+    return x;
+  }
+  /** Recherche (recuit simulé) à répartition de salle fixée. dep = planning de départ, base = planning à modifier le moins possible. */
+  function chercher(z, rnd, N, T0, dep, base) {
+    var nE = z.nE, nD = z.nD, g, s, k, i, tirI = function (n) { return Math.floor(rnd() * n); };
+    var libreG = [], ouv = []; for (i = 0; i < nD; i++) { if (z.imp[i] < 0 && !z.vac[i]) libreG.push(i); if (z.ouvre[i]) ouv.push(i); }
+    if (dep) { g = dep.g.slice(); s = dep.s.slice(); k = dep.k.slice(); for (i = 0; i < nD; i++) { if (z.vac[i]) g[i] = -1; else if (z.imp[i] >= 0) g[i] = z.imp[i]; } }
+    else {
+      g = []; s = z.tit.slice(); k = [];
+      for (i = 0; i < nD; i++) g.push(z.vac[i] ? -1 : z.imp[i]);
+      for (i = 0; i < nD; i++) if (g[i] < 0 && !z.vac[i]) { var ok = []; for (var e = 0; e < nE; e++) if (!z.abs[e][i] && !z.pg[e][i] && !(z.t[i] && z.jour[e][i]) && g[i - 1] !== e && g[i + 1] !== e && s[i + 1] !== e) ok.push(e); g[i] = ok.length ? ok[tirI(ok.length)] : tirI(nE); }
+      for (i = 0; i < nD; i++) k.push(-1);
+    }
+    var libre = function (e, i) { return e >= 0 && !z.jour[e][i] && !(i > 0 && g[i - 1] === e); };
+    var J = [], met = function (o, i, v) { J.push(o, i, o[i]); o[i] = v; };
+    var reprendK = function (i) { if (i < 0 || i >= nD || !z.ouvre[i]) return; var a = k[i]; if (a >= 0 && !z.excl[a] && libre(a, i) && a !== s[i]) return; var o = []; for (var e = 0; e < nE; e++) if (!z.excl[e] && libre(e, i) && e !== s[i]) o.push(e); met(k, i, o.length ? o[tirI(o.length)] : -1); };
+    var reprendS = function (i) { if (i < 0 || i >= nD || !z.ouvre[i]) return; if (libre(z.tit[i], i)) { if (s[i] !== z.tit[i] && rnd() < 0.7) met(s, i, z.tit[i]); return; } if (libre(s[i], i)) return; var o = []; for (var e = 0; e < nE; e++) if (libre(e, i)) o.push(e); if (o.length) met(s, i, o[tirI(o.length)]); };
+    var apres = function (i) { reprendS(i); reprendS(i + 1); reprendK(i); reprendK(i + 1); };
+    for (i = 0; i < nD; i++) { reprendS(i); reprendK(i); } J = [];
+    var c0 = noter(z, g, s, k, base), mieux = { k: c0, g: g.slice(), s: s.slice(), c: k.slice() };
+    for (var it = 0; it < N; it++) {
+      var T = T0 * Math.pow(25 / T0, it / N), a = rnd(), x, y, e1, e2; J = [];
+      if (a < 0.2) { x = libreG[tirI(libreG.length)]; e1 = tirI(nE); if (g[x] === e1 || z.abs[e1][x]) continue; met(g, x, e1); apres(x); }
+      else if (a < 0.55) { x = libreG[tirI(libreG.length)]; y = rnd() < 0.5 ? libreG[tirI(libreG.length)] : libreG[Math.max(0, Math.min(libreG.length - 1, libreG.indexOf(x) + tirI(9) - 4))]; if (g[x] === g[y]) continue; e1 = g[x]; e2 = g[y]; if (z.abs[e2][x] || z.abs[e1][y]) continue; met(g, x, e2); met(g, y, e1); apres(x); apres(y); }
+      else if (a < 0.63) { x = tirI(nD); y = Math.min(nD, x + 3 + tirI(8)); e1 = tirI(nE); e2 = tirI(nE); if (e1 === e2) continue; for (i = x; i < y; i++) if (z.imp[i] < 0 && !z.vac[i]) { if (g[i] === e1) met(g, i, e2); else if (g[i] === e2) met(g, i, e1); } if (!J.length) continue; for (i = x - 1; i <= y; i++) { reprendS(i); reprendK(i); } }
+      else if (a < 0.8) { x = ouv[tirI(ouv.length)]; e1 = tirI(nE); if (z.excl[e1] || k[x] === e1 || s[x] === e1 || !libre(e1, x)) continue; met(k, x, e1); }
+      else if (a < 0.96) { x = ouv[tirI(ouv.length)]; y = ouv[tirI(ouv.length)]; if (k[x] === k[y] || k[x] < 0 || k[y] < 0) continue; e1 = k[x]; e2 = k[y]; if (!libre(e2, x) || !libre(e1, y) || s[x] === e2 || s[y] === e1) continue; met(k, x, e2); met(k, y, e1); }
+      else { x = ouv[tirI(ouv.length)]; e1 = rnd() < 0.6 ? z.tit[x] : tirI(nE); if (s[x] === e1 || !libre(e1, x)) continue; met(s, x, e1); reprendK(x); }
+      var c1 = noter(z, g, s, k, base);
+      if (c1 <= c0 || rnd() < Math.exp((c0 - c1) / T)) { c0 = c1; if (c0 < mieux.k - 0.01) mieux = { k: c0, g: g.slice(), s: s.slice(), c: k.slice() }; }
+      else for (i = J.length - 3; i >= 0; i -= 3) J[i][J[i + 1]] = J[i + 2];
+    }
+    return mieux;
+  }
+  function versAff(z, m) {
+    var E = z.c.emails, r = { gardes: {}, salle: {}, consult: {}, off: {} };
+    z.c.days.forEach(function (d, i) { r.gardes[d] = m.g[i] >= 0 ? [E[m.g[i]]] : []; if (z.ouvre[i]) { r.salle[d] = m.s[i] >= 0 ? E[m.s[i]] : ''; r.consult[d] = m.c[i] >= 0 ? [E[m.c[i]]] : []; } });
+    return r;
+  }
+  function depuisAff(c, aff) {
+    var E = c.emails, f = function (x) { return E.indexOf(x || ''); };
+    return { g: c.days.map(function (d) { return f(((aff.gardes || {})[d] || [])[0]); }), s: c.days.map(function (d) { return f((aff.salle || {})[d]); }), k: c.days.map(function (d) { return f(((aff.consult || {})[d] || [])[0]); }) };
+  }
+  function semainesLibres(c, cfg, emails, saisies, r) {
+    var off = {};
+    emails.forEach(function (e) { off[e] = lundisPleins(cfg).filter(function (l) {
+      for (var k = 0; k < 7; k++) { var d = addDays(l, k), v = addDays(d, -1); if ((r.gardes[d] || [])[0] === e || r.salle[d] === e || (r.consult[d] || []).indexOf(e) >= 0 || (k > 0 && (r.gardes[v] || [])[0] === e)) return false; }
+      return absJours(saisies, e, l) < 5; }); });
+    return off;
+  }
+  /** Génère salle + gardes + consultations. opts.duree en ms (90 s par défaut) ; opts.plan = répartition de salle imposée ;
+   *  opts.base = planning à modifier le moins possible, opts.poidsBase = importance de rester proche. */
+  function generer(cfg, emails, saisies, regles, opts) {
+    opts = opts || {};
+    var c = contexte(cfg, emails, saisies, regles), rnd = rng(opts.seed || 5), t0 = Date.now(), duree = opts.duree || 90000, base = null;
+    if (opts.base) { base = depuisAff(c, opts.base); base.p = opts.poidsBase || 300; }
+    var plans = opts.plan ? [{ k: 0, q: opts.plan }] : plansSalle(c, rng(7), 3000).slice(0, 16);
+    var L = plans.map(function (p) { var z = preparer(c, p.q), m = chercher(z, rnd, 25000, 6000, base, base); return { z: z, m: m }; });
+    var tri = function () { L.sort(function (a, b) { return a.m.k - b.m.k; }); };
+    tri(); L = L.slice(0, 5); var tour = 0;
+    while (Date.now() - t0 < duree) {
+      var i = tour < L.length ? tour : tour % 3 === 0 && L.length > 1 ? 1 : 0, x = L[i], neuf = tour % 2 === 0 && !base;
+      var m = chercher(x.z, rnd, 120000, neuf ? 9000 : 2500, neuf ? null : { g: x.m.g, s: x.m.s, k: x.m.c }, base);
+      if (m.k < x.m.k - 0.01) x.m = m; tour++; tri();
+    }
+    var r = versAff(L[0].z, L[0].m); r.off = semainesLibres(c, cfg, emails, saisies, r);
+    if (opts.trace) { var dt = {}; dt.cout = noter(L[0].z, L[0].m.g, L[0].m.s, L[0].m.c, base, dt); opts.trace(dt, tour, L.map(function (x) { return x.m.k; })); }
+    return r;
   }
 
   return {
@@ -1759,6 +1552,7 @@ async function boot() {
     Object.assign(S, { me: d.me, config: d.config, internes: d.internes, saisies: d.saisies || {}, note: d.note || '', planning: d.planning, regles: d.regles || [], equipe: d.equipe || null, echanges: d.echanges || [], pending: {}, noteDirty: false });
     const reprise = restorePending();
     render();
+    if (S.me.role === 'admin' && !DEMO) api('adminOverview').then(o => { S.ov = o; if (S.tab === 'planning' && !document.querySelector('.modal')) { const y = scrollY; renderPlanning(); scrollTo(0, y); } }).catch(() => {});
     if (reprise) { toast('Modifications non envoyées récupérées — enregistrement…'); queueSave(); }
   } catch (e) {
     // Panne de réseau : on reste connecté et on propose de réessayer (la page de connexion ne sert que si l'accès est refusé).
@@ -1968,10 +1762,20 @@ function updSave() { const p = $('.pulse'), t = $('#savetxt'); if (!p) return;
   t.textContent = S.saveState === 'busy' ? 'Enregistrement…' : S.saveState === 'err' ? 'Échec — réessaie' : 'Tout est enregistré'; }
 window.addEventListener('beforeunload', e => { if (S.saveState === 'busy' || aEnvoyer()) { e.preventDefault(); e.returnValue = ''; } });
 
+/* Contrôle des règles refait sur l'appareil de l'administrateur : c'est la version à jour du calcul qui juge le planning. */
+function controleLocal() {
+  const p = S.planning, ov = S.ov; if (!p || !ov) return;
+  try { const a = affPlanning(); a.origine = {}; a.off = {}; p.jours.forEach(j => { if (j.desiste) a.origine[j.date] = j.desiste; const l = Engine.lundi(j.date); S.internes.forEach(i => { if (j.codes[i.email] === 'O') { const o = a.off[i.email] = a.off[i.email] || []; if (!o.includes(l)) o.push(l); } }); });
+    const r = Engine.deriver(ov.config, ov.internes, ov.saisies, a, ov.regles || []); p.alertes = r.alertes; p.bilan = r.bilan; } catch (e) {}
+}
+function bilanHTML(p) {
+  return p && p.bilan ? `<div class="card" id="bilan"><h2>Contrôle des règles</h2>${p.bilan.map(b => `<div class="alert"><b style="color:${b.ok ? '#1d7a46' : '#b3261e'}" aria-label="${b.ok ? 'Respectée' : 'Non respectée'}">${b.ok ? '✓' : '✗'}</b><span><b>${esc(b.regle)}</b><br><span class="muted small">${esc(b.detail)}</span></span></div>`).join('')}</div>` : '';
+}
 /* ----- Onglet : planning ----- */
 const codeLabel = (c, t) => c === 'G' ? Engine.TYPES[t].court : CODES[c] || '';
 const codeCourt = (c, t) => ({ G: t === 'nuit' ? 'Nuit' : '24 h', SG: 'S+N', CG: 'Cs+N', BG: 'Bl+N', C: 'Consult', B: 'Bloc', O: 'Off', S: 'Salle', R: 'Repos', A: 'Absent', L: '' })[c] || '';
 function renderPlanning() {
+  controleLocal();
   const p = S.planning, isAdmin = S.me.role === 'admin';
   if (!p) {
     $('#view').innerHTML = `<div class="sec-head"><h2>Planning</h2></div>
@@ -1996,7 +1800,7 @@ function renderPlanning() {
   ${ens ? `<div class="gv" role="group" aria-label="Présentation du planning général"><button data-gv="semaine" class="${S.gvue !== 'liste' ? 'on' : ''}">Par semaine</button><button data-gv="liste" class="${S.gvue === 'liste' ? 'on' : ''}">Liste complète</button></div>` : ''}
   ${ens ? `<div class="prmois"><span>Imprimer</span>${moisImpression(p).map(m => `<button class="btn sm" data-pm="${m.id}">${m.court}</button>`).join('')}</div>` : ''}
   ${ens ? (S.gvue === 'liste' ? listeHTML(p) : overviewHTML(p, me)) : parI ? interneHTML(p, byDate, qui) : calHTML(p, byDate, me, false)}
-  <div class="card"><h2>Compteurs</h2><p class="muted small" style="margin:2px 0 8px">Samedi = astreinte + demi-garde + garde · dimanche et férié = 2 gardes (jour + nuit). L'écart entre internes ne doit pas dépasser 1 pour les nuits, les gardes de 24 h et le total.</p><div class="scroll">${statsTable(p)}</div></div>`;
+  <div class="card"><h2>Compteurs</h2><p class="muted small" style="margin:2px 0 8px">Samedi = astreinte + demi-garde + garde · dimanche et férié = 2 gardes (jour + nuit). Autant de gardes, de vendredis et de dimanches chacun ; heures totales à 10 h près.</p><div class="scroll">${statsTable(p)}</div></div>`;
   document.querySelectorAll('.pnav button').forEach(b => b.onclick = () => { S.pfilter = b.dataset.f; if (b.dataset.qui) S.pqui = b.dataset.qui; renderPlanning(); });
   document.querySelectorAll('.pday[data-d], .owt td[data-d], .vac-b[data-d]').forEach(c => c.onclick = () => dayModal(byDate[c.dataset.d]));
   document.querySelectorAll('.pc[data-d], .gcard[data-d]').forEach(c => c.onclick = () => dayModal(byDate[c.dataset.d]));
@@ -2141,10 +1945,10 @@ function statsTable(p) {
   const R = { n: col(s => s.nuits), j: col(h24), t: col(tot) };
   const cl = (v, r) => r.max - r.min >= 2 ? (v === r.max ? ' class="hi"' : v === r.min ? ' class="lo"' : '') : '';
   return `<p class="small muted" style="margin:0 0 6px">Écart entre internes — nuits : ${R.n.max - R.n.min} · gardes de 24 h : ${R.j.max - R.j.min} · total : ${R.t.max - R.t.min}</p>
-  <table class="t"><tr><th>Interne</th><th>Total gardes</th><th>Nuits</th><th>24 h</th><th>dont sam.</th><th>Dim.</th><th>Fériés</th><th>Sem. off</th><th>Charge</th><th></th><th>Salle (sem.)</th><th>Consult.</th><th>Souhaits</th><th>« Éviter »</th></tr>
+  <table class="t"><tr><th>Interne</th><th>Total gardes</th><th>Nuits</th><th>24 h</th><th>dont sam.</th><th>Dim.</th><th>Vend.</th><th>Fériés</th><th>Sem. off</th><th>Charge</th><th></th><th>Salle (sem.)</th><th>Consult.</th><th>Souhaits</th><th>« Éviter »</th></tr>
   ${S.internes.map(i => { const s = p.stats[i.email]; if (!s) return '';
     return `<tr><td><div class="row"><span class="avatar" style="width:22px;height:22px;font-size:10px;background:${esc(i.couleur)}">${esc(initials(i.nom))}</span>${esc(i.nom)}</div></td>
-    <td${cl(tot(s), R.t)}><b>${tot(s)}</b></td><td${cl(s.nuits, R.n)}>${s.nuits}</td><td${cl(h24(s), R.j)}>${h24(s)}</td><td>${s.samedis}</td><td>${s.dimanches}</td><td>${s.feries || 0}</td><td>${s.semOff || 0}</td><td>${s.charge}</td><td><div class="bar"><i style="width:${s.charge / max * 100}%"></i></div></td><td>${s.semainesSalle}</td><td>${s.consults}</td><td>${s.souhaitsOk}/${s.souhaits}</td><td>${s.eviter}</td></tr>`; }).join('')}</table>`;
+    <td${cl(tot(s), R.t)}><b>${tot(s)}</b></td><td${cl(s.nuits, R.n)}>${s.nuits}</td><td${cl(h24(s), R.j)}>${h24(s)}</td><td>${s.samedis}</td><td>${s.dimanches}</td><td>${p.jours.filter(j => j.garde === i.email && Engine.dow(j.date) === 5).length}</td><td>${s.feries || 0}</td><td>${s.semOff || 0}</td><td>${s.charge}</td><td><div class="bar"><i style="width:${s.charge / max * 100}%"></i></div></td><td>${s.semainesSalle}</td><td>${s.consults}</td><td>${s.souhaitsOk}/${s.souhaits}</td><td>${s.eviter}</td></tr>`; }).join('')}</table>`;
 }
 function dayModal(j) {
   const isAdmin = S.me.role === 'admin', groups = {};
@@ -2257,6 +2061,7 @@ async function renderAdmin() {
   try { S.ov = await api('adminOverview'); } catch (e) { $('#view').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
   const ov = S.ov, c = ov.config, days = Engine.listDays(c.debut, c.fin), F = Engine.feries(c);
   S.regles = ov.regles || [];
+  controleLocal();
   const p = S.planning;
   const remplis = ov.internes.filter(i => ov.maj[i.email] || Object.keys(ov.saisies[i.email] || {}).length).length;
   const actives = S.regles.filter(r => r.actif !== false).length;
@@ -2275,6 +2080,8 @@ async function renderAdmin() {
     </div>
     ${p ? `<div class="hero-alerts">${p.alertes.filter(a => a.type !== 'info').length ? '' : '<span class="chip ok">✓ Toutes les règles sont respectées</span>'}${p.alertes.map(a => `<div class="alert ${a.type === 'info' ? 'info' : ''}"><b style="white-space:nowrap">${a.date ? dlabel(a.date) : 'Période'}</b><span>${esc(a.msg)}</span></div>`).join('')}</div>` : ''}
   </div>
+
+  ${bilanHTML(p)}
 
   ${p ? `<div class="card"><h2>Compteur d'heures</h2><p class="muted small" style="margin:2px 0 8px">Heures et gardes de chacun sur toute la période.</p>${tableHeures(p)}</div>` : ''}
 
@@ -2299,8 +2106,13 @@ async function renderAdmin() {
       <li><b>Absences et « Pas de garde » : strictement respectés.</b> Jamais de garde, de salle ni de consultation un jour « Ne pas travailler », jamais de garde un jour « Pas de garde ». Une absence compte uniquement le jour posé : une garde la veille reste possible, en dernier choix.</li>
       <li><b>« Éviter »</b> : respecté au maximum, sauf s'il n'y a pas d'autre solution.</li>
       <li><b>Ordre de priorité</b> : 1. les jours posés · 2. la garde et la salle · 3. l'équilibre des gardes · 4. la consultation et les préférences. S'il manque quelqu'un, c'est la consultation qui reste vide.</li>
-      <li><b>Consultation obligatoire</b> : un interne en consultation <b>chaque jour ouvré</b> (lundi → vendredi, hors férié), à parts égales. Jamais l'interne de salle, ni un interne en repos de garde ou absent. Consultation puis garde de nuit le même jour : seulement si personne d'autre n'est libre.</li>
-      <li><b>Équilibre obligatoire des gardes</b> entre internes : <b>nuits, gardes de 24 h (samedi + dimanche + férié)</b> et total. Écart maximum : 1. Comme le samedi suit la salle, il se compense avec les dimanches et fériés. Au-delà, une alerte s'affiche.</li>
+      <li><b>Consultation obligatoire</b> : un interne en consultation <b>chaque jour ouvré</b> (lundi → vendredi, hors férié), à parts égales. Jamais l'interne de salle, ni un interne en repos de garde ou absent.</li>
+      <li><b>Autant de gardes, de vendredis et de dimanches chacun</b> : écart de 1 seulement quand le compte ne tombe pas juste.</li>
+      <li><b>Gardes de 24 h</b> (samedi, dimanche, férié) : réparties au mieux. Comme le samedi suit la salle, un écart peut rester ; il est compensé par la charge totale.</li>
+      <li><b>Heures totales à 10 h près</b> entre les internes qui font de la consultation.</li>
+      <li><b>Consultation puis garde de nuit le même jour</b> : seulement si nécessaire.</li>
+      <li><b>Jours regroupés</b> (règle spécifique) : pour l'interne qui demande le plus de jours off d'affilée, au plus un jour entre deux jours travaillés dans un bloc, puis de vraies périodes off.</li>
+      <li><b>Garde laissée vacante</b> : règle « Pas de garde à une date » pour « Tous les internes ».</li>
       <li><b>Semaines off réparties équitablement</b> : chaque interne a droit au même nombre de semaines entièrement libres (lundi → dimanche). Les vacances posées comptent ; pour ceux qui n'en ont pas posé, l'appli en place elle-même quand c'est possible, sur une semaine où personne d'autre n'est absent. <b>Jamais deux semaines off d'affilée</b>, sauf si l'interne les a posées lui-même.</li>
       <li>La salle n'est remplacée sur une journée qu'en cas exceptionnel (absence). Les semaines de salle sont réparties à parts égales (écart maximum 1) avec <b>au moins 2 semaines d'écart</b> entre deux semaines de salle du même interne.</li>
       <li><b>Pas de semaine entière de consultation</b> : les jours de consultation d'un interne sont étalés (au plus 3 dans une même semaine, idéalement 1 ou 2), sauf si les regrouper dégage une semaine off de plus.</li>
