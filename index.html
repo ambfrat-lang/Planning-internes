@@ -339,6 +339,13 @@ details summary{cursor:pointer;padding:4px 0}
 .tgs{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;margin-left:2px}.tg-ok{background:#e4e0fa;color:#43359f}.tg-di{background:#dff0e6;color:#1d4d33}.tg-ev{background:#fbecd0;color:#7a4b06}.tg-pg{background:#fbdcc7;color:#8a3d09}.tg-ab{background:#f6d4d4;color:#8a2b2b}
 @media(max-width:640px){.pa{width:calc(100% + 24px);margin:0 -12px;font-size:11.5px}.pa .c1{width:38px}.pa .c5{width:30px}.pa thead th,.pa thead td{font-size:11.5px}.pa-j{padding-left:3px!important;font-size:11px}.pa button.li{letter-spacing:-.02em}.pa thead .avatar{width:27px;height:27px;font-size:9px;letter-spacing:-.03em}.cpt{font-size:12px}}
 :root{color-scheme:light}
+.pa-side{display:none}.pa td.sel button{outline:3px solid var(--ink);outline-offset:-3px}
+@media(min-width:1100px){
+.pa-on .wrap,.pa-on header.top .in{max-width:1500px}.pa-on .wrap{padding-right:420px}
+.pa-side,.modal.panneau{position:fixed;top:var(--toph,62px);bottom:0;right:max(0px,calc((100vw - 1500px)/2));width:400px;border-left:1px solid var(--line);background:var(--card)}
+.pa-side{display:block;padding:22px;color:var(--muted);font-size:14px;z-index:5}.pa-side b{color:var(--ink);font-size:16px}
+.modal.panneau{z-index:19;display:block;animation:none;inset-inline-start:auto}.modal.panneau .sheet{max-width:none;max-height:none;height:100%;border-radius:0;padding:18px 18px 100px;animation:none}
+.pa-on nav.tabs{left:calc((100vw - 400px)/2)}}
 </style>
 </head>
 <body>
@@ -1628,6 +1635,7 @@ async function boot() {
 
 /* ---------------- Rendu ---------------- */
 function render() {
+  document.body.classList.remove('pa-on'); document.querySelectorAll('.modal.panneau').forEach(m => m.remove());
   const isAdmin = S.me.role === 'admin';
   const tabs = [['dispo', 'Souhaits'], ['planning', 'Planning']].concat(S.planning ? [['echanges', 'Échanges']] : []).concat(isAdmin ? [['admin', 'Admin']] : []);
   $('#app').innerHTML = `
@@ -2135,7 +2143,7 @@ async function genererPlanning() {
 const TAGS = { souhait: ['Souhait de garde', 'tg-ok'], consult: ['Souhait de Cs', 'tg-ok'], dispo: ['Dispo', 'tg-di'], eviter: ['Éviter', 'tg-ev'], pas_garde: ['Pas de garde', 'tg-pg'], indispo: ['Absent', 'tg-ab'] };
 const NOM_POSTE = { GARDE: 'Garde', CONSULT: 'Consultation', SALLE: 'Salle' };
 const sousMenuAdmin = () => S.planning ? `<div class="gv" role="group" aria-label="Partie de l'administration"><button data-as="plan" class="${S.asub === 'plan' ? 'on' : ''}">Planning général</button><button data-as="reglages" class="${S.asub !== 'plan' ? 'on' : ''}">Règles et réglages</button></div>` : '';
-function lierSousMenu() { document.querySelectorAll('[data-as]').forEach(b => b.onclick = () => { S.asub = b.dataset.as; renderAdmin(); window.scrollTo(0, 0); }); }
+function lierSousMenu() { document.querySelectorAll('[data-as]').forEach(b => b.onclick = () => { S.asub = b.dataset.as; document.body.classList.remove('pa-on'); document.querySelectorAll('.modal.panneau').forEach(m => m.remove()); renderAdmin(); window.scrollTo(0, 0); }); }
 
 /** Décompte par interne : jours de salle, consultations, gardes attribuées (sans celles prises en plus par un volontaire), vendredis, dimanches, 24 h, heures. */
 function decompte(p) {
@@ -2217,10 +2225,20 @@ function appliquerChg(chg, txt) {
   const by = {}, avant = []; S.planning.jours.forEach(j => by[j.date] = j); const lot = {};
   chg.forEach(x => { const d = lot[x.date] = lot[x.date] || { date: x.date }; if (x.poste === 'GARDE') d.garde = x.e; else if (x.poste === 'SALLE') d.salle = x.e; else d.consult = x.e ? [x.e] : []; });
   Object.values(lot).forEach(d => { const j = by[d.date], o = { date: d.date }; if ('garde' in d) { o.garde = partage(j) ? j.jour || '' : j.garde || ''; if (partage(j)) o.nuit = j.nuit || ''; } if ('salle' in d) o.salle = j.salle; if (d.consult) o.consult = (j.consult || []).slice(); avant.push(o); });
-  pileA.push({ txt, avant }); document.querySelectorAll('.modal').forEach(m => m.remove());
+  const sel = S.paSel; pileA.push({ txt, avant }); document.querySelectorAll('.modal').forEach(m => m.remove());
   S.paVu = Object.keys(lot); enregistrerJour(Object.values(lot));
+  if (grandEcran() && sel) S.internes.some(i => i.email === sel[1]) ? interneJourModal(sel[0], sel[1]) : posteModal(sel[0], sel[1]);
 }
-function annulerDernier() { const x = pileA.pop(); if (!x) return; S.paVu = x.avant.map(d => d.date); enregistrerJour(x.avant); }
+function annulerDernier() { const x = pileA.pop(); if (!x) return; S.paVu = x.avant.map(d => d.date); document.querySelectorAll('.modal').forEach(m => m.remove()); enregistrerJour(x.avant); }
+
+/* Sur grand écran, la fenêtre devient un panneau à droite : le planning reste visible et cliquable. */
+const grandEcran = () => matchMedia('(min-width:1100px)').matches;
+function panneau(m, date, col) {
+  m.classList.add('panneau'); S.paSel = [date, col]; marquerSel();
+  m.addEventListener('click', e => { if (e.target.closest('[data-close]')) { S.paSel = null; marquerSel(); } });
+}
+function marquerSel() { document.querySelectorAll('.pa .sel').forEach(x => x.classList.remove('sel')); if (!S.paSel || !document.querySelector('.modal.panneau')) return; const tr = document.querySelector(`.pa tr[data-d="${S.paSel[0]}"]`), td = tr && [...tr.children].find(x => (x.dataset.p || x.dataset.e) === S.paSel[1]); if (td) td.classList.add('sel'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const l = [...document.querySelectorAll('.modal')].pop(); if (l) { l.remove(); marquerSel(); } } });
 
 /* --- Fenêtre d'un poste : échanger ou remplacer --- */
 function posteModal(date, poste, mode, entier) {
@@ -2258,6 +2276,7 @@ function posteModal(date, poste, mode, entier) {
       ${ko.length ? `<details id="pl-ko"><summary class="small muted">Voir les ${ko.length} échanges avec conflit</summary>${ko.map(ligneE).join('')}</details>` : ''}`
       : `${remplace}${A ? `<button class="btn ghost" style="width:100%;margin-top:10px" data-r="">${poste === 'GARDE' && estFac(date) ? 'Laisser vacant' : 'Retirer, laisser vide'}</button>` : ''}`}
     ${poste === 'GARDE' && Engine.partageable(date, fer()) && moitiesOk() ? '<button class="btn soft sm" style="margin-top:12px" id="pdj">Partager ce dimanche en jour et nuit</button>' : ''}`, m => {
+    panneau(m, date, poste);
     m.querySelectorAll('[data-m]').forEach(b => b.onclick = () => posteModal(date, poste, b.dataset.m, entier));
     if ($('#pent', m)) $('#pent', m).onchange = e => posteModal(date, poste, mode, e.target.checked);
     if ($('#pdj', m)) $('#pdj', m).onclick = () => { m.remove(); dayModal(j); };
@@ -2272,10 +2291,11 @@ function posteModal(date, poste, mode, entier) {
 function interneJourModal(date, e) {
   const j = S.planning.jours.find(x => x.date === date), x = (S.ov.saisies[e] || {})[date] || { s: 'dispo' }, t = etatPlan();
   const L = [['GARDE', j.garde], ['CONSULT', (j.consult || [])[0]], ['SALLE', j.salle]].filter(([p]) => p === 'GARDE' ? !partage(j) : j.salle != null);
+  document.querySelectorAll('.modal').forEach(m => m.remove());
   modal(`<div class="pm-h"><div><small class="muted">${esc(cap(dlabel(date, true)))}</small><h2 style="font-size:22px">${esc(nomDe(e))}</h2></div>${tag(x.s)}<button class="x" data-close aria-label="Fermer">✕</button></div>${x.c ? `<p class="small">« ${esc(x.c)} »</p>` : ''}
     ${L.map(([p, q]) => { const f = effet(t, [{ date, poste: p, e }], [e])[e], ici = q === e; return `<div class="pe ${f.dur.length && !ici ? 'ko' : ''}"><div class="pe-t"><b>${NOM_POSTE[p]}</b><span>${q ? esc(nomDe(q)) : p === 'GARDE' && estFac(date) ? 'vacante' : 'personne'}</span></div><div class="pe-s">${ici ? '' : f.dur.map(m => `<div class="pe-d">✕ ${esc(m)}</div>`).join('') + f.mou.map(m => `<div class="pe-m">! ${esc(m)}</div>`).join('')}</div>
-      <button class="btn ${ici ? 'soft' : f.dur.length ? 'ghost' : 'accent'} sm" data-p="${p}">${ici ? 'Échanger' : 'Mettre'}</button></div>`; }).join('')}`, m => m.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const p = b.dataset.p, q = L.find(y => y[0] === p)[1]; if (q === e) return posteModal(date, p, 'echanger');
-      const chg = [{ date, poste: p, e }], dur = effet(t, chg, [e])[e].dur; dur.length ? confirmModal(`Attention : ${dur.join(' ; ')}. Le faire quand même ?`, () => appliquerChg(chg, 'Remplacement')) : appliquerChg(chg, 'Remplacement'); }));
+      <button class="btn ${ici ? 'soft' : f.dur.length ? 'ghost' : 'accent'} sm" data-p="${p}">${ici ? 'Échanger' : 'Mettre'}</button></div>`; }).join('')}`, m => { panneau(m, date, e); m.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const p = b.dataset.p, q = L.find(y => y[0] === p)[1]; if (q === e) return posteModal(date, p, 'echanger');
+      const chg = [{ date, poste: p, e }], dur = effet(t, chg, [e])[e].dur; dur.length ? confirmModal(`Attention : ${dur.join(' ; ')}. Le faire quand même ?`, () => appliquerChg(chg, 'Remplacement')) : appliquerChg(chg, 'Remplacement'); }); });
 }
 
 /* --- La page --- */
@@ -2297,7 +2317,9 @@ function dessinerPlanAdmin() {
       <td data-p="SALLE">${j.salle != null ? (j.salle ? nom(j.salle) : '<button class="li lx">Vide</button>') : ''}</td><td data-p="CONSULT">${c}</td><td data-p="GARDE">${g}</td>
       ${I.map(i => { const e = i.email, x = (S.ov.saisies[e] || {})[d] || {}, s = x.s || 'dispo', q = soucis(t, e, d).dur, a = [t[d].J === e || t[d].N === e ? 'G' : '', j.salle === e ? 'S' : '', (j.consult || []).includes(e) ? 'C' : ''].join('') || ((t[Engine.addDays(d, -1)] || {}).N === e ? 'r' : '');
         return `<td class="pa-i" data-e="${esc(e)}"><button class="st-${s} ${q.length ? 'pb' : ''} ${foc && foc !== e ? 'flou' : ''}" title="${esc(i.nom)} : ${esc(STATUTS[s].label)}${x.c ? ' — ' + esc(x.c) : ''}${q.length ? ' — ' + esc(q.join(', ')) : ''}">${a || STATUTS[s].icon || ''}${x.c ? '<i></i>' : ''}</button></td>`; }).join('')}</tr>`; }).join('');
+  document.body.classList.add('pa-on');
   v.innerHTML = `${sousMenuAdmin()}
+  <aside class="pa-side"><b>Échanger ou remplacer</b><p>Clique sur un nom ou une case du planning : les choix s'affichent ici, et tu gardes le planning sous les yeux.</p></aside>
   <div class="pa-bar"><div class="row" style="gap:6px;flex-wrap:wrap">${[...new Set(p.jours.map(j => j.date.slice(0, 7)))].slice(0, 3).map(m => `<button class="btn soft sm" data-mo="${m}">${cap(MOIS_L[+m.slice(5) - 1])}</button>`).join('')}<button class="btn ghost sm" id="pa-u" ${pileA.length ? '' : 'disabled'}>↶ Annuler</button></div>
     ${aVoir.length ? `<details class="banner warn" style="margin:10px 0 0"><summary>${aVoir.length} point(s) à vérifier</summary>${aVoir.map(a => `<div class="small">${a.date ? dlabel(a.date) + ' : ' : ''}${esc(a.msg)}</div>`).join('')}</details>` : '<div class="banner" style="margin:10px 0 0;background:#dff0e6;color:#1d4d33">✓ Toutes les règles sont respectées</div>'}
     <div class="legend" style="margin:10px 0">${Object.entries(STATUTS).filter(([k]) => k !== 'dispo').map(([k, x]) => `<span><span class="pa-l st-${k}">${x.icon}</span>${x.short}</span>`).join('')}<span><b>G</b> garde · <b>S</b> salle · <b>C</b> consult. · <b>r</b> repos</span><span><span class="pa-l pb"></span>conflit</span></div>
@@ -2306,7 +2328,7 @@ function dessinerPlanAdmin() {
     <tr><th colspan="4" class="pa-c"><button id="pa-p">${plus ? 'Moins de compteurs' : 'Plus de compteurs'}</button></th>${I.map(i => `<th><button class="avatar ${foc === i.email ? 'foc' : ''}" data-fo="${esc(i.email)}" style="background:${esc(i.couleur)}" aria-label="Ne voir que ${esc(i.nom)}">${esc(i.nom.slice(0, 3))}</button></th>`).join('')}</tr>
     ${lignes.map(([k, l]) => { const V = I.map(i => D[i.email][k]), egal = ['gardes', 'ven', 'dim'].includes(k), mx = Math.max(...V), mn = Math.min(...V); return `<tr><th colspan="4" class="pa-c">${l}</th>${I.map((i, n) => `<td class="${egal && mx > mn ? V[n] === mx ? 'hi' : V[n] === mn ? 'lo' : '' : ''}">${valC(D[i.email], k)}</td>`).join('')}</tr>`; }).join('')}
     <tr class="pa-h"><th>Date</th><th>Salle</th><th>Consult.</th><th>Garde</th><th colspan="${I.length}">Souhaits et absences</th></tr></thead><tbody>${rows}</tbody></table>`;
-  scrollTo(0, y); if ($('.top')) document.documentElement.style.setProperty('--toph', $('.top').offsetHeight + 'px');
+  scrollTo(0, y); if ($('.top')) document.documentElement.style.setProperty('--toph', $('.top').offsetHeight + 'px'); marquerSel();
   lierSousMenu(); $('#pa-u').onclick = annulerDernier; $('#pa-p').onclick = () => { S.paPlus = !S.paPlus; dessinerPlanAdmin(); };
   document.querySelectorAll('[data-fo]').forEach(b => b.onclick = () => { S.paFoc = S.paFoc === b.dataset.fo ? '' : b.dataset.fo; dessinerPlanAdmin(); });
   document.querySelectorAll('[data-mo]').forEach(b => b.onclick = () => { const h = $('.pa thead').offsetHeight + $('.top').offsetHeight; scrollTo({ top: $('#pa-' + b.dataset.mo).getBoundingClientRect().top + scrollY - h, behavior: 'smooth' }); });
