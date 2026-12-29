@@ -1559,7 +1559,7 @@ async function actualiser() {
   const b = $('#maj'); if (b) { b.disabled = true; b.classList.add('turn'); }
   try { if (aEnvoyer()) { clearTimeout(saveTimer); await doSave(); } } catch (e) {}
   try { const r = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (r) await r.update(); } catch (e) {}
-  location.reload();
+  noter('bouton ↻'); location.reload();
 }
 function installer() {
   if (evtInstall) { evtInstall.prompt(); evtInstall.userChoice.finally(() => { evtInstall = null; }); return; }
@@ -1569,6 +1569,38 @@ function installer() {
       : `<ol class="inst"><li>Ouvre le menu du navigateur <b>⋮</b>.</li><li>Choisis <b>« Installer l'application »</b> ou <b>« Ajouter à l'écran d'accueil »</b>.</li></ol>`}
     <p class="muted small">L'appli s'ouvre ensuite comme une vraie appli. Tu te connectes une seule fois avec Google, puis tu restes connecté.</p>
     <div class="row" style="justify-content:flex-end"><button class="btn" data-close>OK</button></div>`);
+}
+
+/* ---------------- Journal des rechargements (sur l'appareil) + retour au même endroit ---------------- */
+const VERSION_APPLI = 18;
+function noter(quoi) { try { const j = JSON.parse(localStorage.getItem('pl_journal') || '[]'); j.unshift([Date.now(), quoi]); localStorage.setItem('pl_journal', JSON.stringify(j.slice(0, 20))); } catch (e) {} }
+function journalHTML() {
+  let j = []; try { j = JSON.parse(localStorage.getItem('pl_journal') || '[]'); } catch (e) {}
+  return `<details class="small muted" style="margin:18px 0 0"><summary>Version ${VERSION_APPLI} · journal des rechargements</summary>${j.map(([t, q]) => `<div>${new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })} : ${esc(q)}</div>`).join('')}</details>`;
+}
+(function () {
+  let n = ''; try { n = performance.getEntriesByType('navigation')[0].type; } catch (e) {}
+  noter(document.wasDiscarded ? 'page rouverte (le navigateur l\'avait mise en veille)' : n === 'reload' ? 'page rechargée' : n === 'back_forward' ? 'page rouverte par précédent/suivant' : 'page ouverte');
+})();
+function garderPlace() { if (!S.me) return; try { sessionStorage.setItem('pl_place', JSON.stringify({ tab: S.tab, asub: S.asub || '', y: scrollY, t: Date.now() })); } catch (e) {} }
+window.addEventListener('pagehide', garderPlace);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') garderPlace(); });
+/** Après un rechargement, on revient au même onglet et au même endroit (valable 12 h). */
+function reprendrePlace() {
+  let x = null; try { x = JSON.parse(sessionStorage.getItem('pl_place') || 'null'); } catch (e) {}
+  if (!x || Date.now() - x.t > 432e5 || S.tab !== 'dispo') return;
+  if (!(x.tab === 'planning' || (x.tab === 'echanges' && S.planning) || (x.tab === 'admin' && S.me.role === 'admin') || x.tab === 'dispo')) return;
+  S.tab = x.tab; if (x.asub === 'reglages' || (x.asub === 'plan' && S.planning)) S.asub = x.asub; S.yRep = x.y;
+}
+/** Met à jour el pour qu'il corresponde à html en ne touchant que ce qui a changé : pas d'effet de rechargement. */
+function fusion(a, b) {
+  if (a.isEqualNode(b)) return;
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b); return; }
+  if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+  [...a.attributes].forEach(x => { if (x.name !== 'open' && !b.hasAttribute(x.name)) a.removeAttribute(x.name); });
+  [...b.attributes].forEach(x => { if (a.getAttribute(x.name) !== x.value) a.setAttribute(x.name, x.value); });
+  const A = [...a.childNodes], B = [...b.childNodes];
+  B.forEach((y, i) => A[i] ? fusion(A[i], y) : a.appendChild(y)); A.slice(B.length).forEach(y => y.remove());
 }
 
 /* ---------------- Connexion Google ---------------- */
@@ -1587,6 +1619,7 @@ function start() {
   showLogin();
 }
 function showLogin(msg) {
+  noter('page de connexion' + (msg ? ' : ' + msg : ''));
   $('#app').innerHTML = `<div class="login"><div class="box">
     <img class="logo" src="icon-192.png" alt="">
     <h1>Planning<br>des internes</h1>
@@ -1609,6 +1642,7 @@ function showLogin(msg) {
   tryInit();
 }
 function showErreur(msg) {
+  noter('erreur : ' + msg);
   $('#app').innerHTML = `<div class="login"><div class="box"><img class="logo" src="icon-192.png" alt=""><h1>Planning<br>des internes</h1>
     <div class="banner err">${esc(msg)}</div><button class="btn lg" id="retry">Réessayer</button></div></div>`;
   $('#retry').onclick = boot;
@@ -1625,8 +1659,8 @@ async function boot() {
   try {
     const d = await api('init');
     Object.assign(S, { me: d.me, config: d.config, internes: d.internes, saisies: d.saisies || {}, note: d.note || '', planning: d.planning, serveur: d.serveur || 0, regles: d.regles || [], equipe: d.equipe || null, echanges: d.echanges || [], pending: {}, noteDirty: false });
-    const reprise = restorePending();
-    render();
+    const reprise = restorePending(); reprendrePlace();
+    render(); if (S.tab !== 'admin' && S.yRep) { scrollTo(0, S.yRep); S.yRep = 0; }
     if (S.me.role === 'admin' && !DEMO) api('adminOverview').then(o => { S.ov = o; if (S.tab === 'planning' && !document.querySelector('.modal')) { const y = scrollY; renderPlanning(); scrollTo(0, y); } }).catch(() => {});
     if (reprise) { toast('Modifications non envoyées récupérées — enregistrement…'); queueSave(); }
   } catch (e) {
@@ -1837,7 +1871,7 @@ document.addEventListener('visibilitychange', async () => {
     const etat = () => empreinte([S.me, S.config, S.internes, S.saisies, S.note, S.planning, S.regles, S.equipe, S.echanges, plan ? S.ov : 0]), avant = etat();
     Object.assign(S, { me: d.me, config: d.config, internes: d.internes, saisies: d.saisies || {}, note: d.note || '', planning: d.planning, regles: d.regles || [], equipe: d.equipe || null, echanges: d.echanges || [] });
     if (ov) { S.ov = ov; S.regles = ov.regles || S.regles; }
-    if (etat() === avant) { controleLocal(); return; }
+    if (etat() === avant) { controleLocal(); return; } noter('nouvelles données affichées');
     if (S.tab !== 'admin') { const y = scrollY; render(); scrollTo(0, y); } else if (S.asub === 'plan' && S.planning) dessinerPlanAdmin();
   } catch (e) {}
 });
@@ -2083,7 +2117,7 @@ function appliquerJour(p, d) {
   });
 }
 /* Réaffiche l'onglet en cours sans perdre sa place dans la page. */
-function rafraichir() { if (S.tab === 'admin' && S.asub === 'plan') dessinerPlanAdmin(); else render(); }
+function rafraichir() { if (S.tab === 'admin' && S.asub === 'plan') dessinerPlanAdmin(); else { const y = scrollY; render(); scrollTo(0, y); } }
 async function enregistrerJour(data) {
   const lot = [].concat(data); modifs++;
   lot.forEach(d => { joursEnAttente.push(d); appliquerJour(S.planning, d); }); rafraichir(); toast('Enregistrement en cours…');
@@ -2340,7 +2374,7 @@ function dessinerPlanAdmin() {
       ${I.map(i => { const e = i.email, x = (S.ov.saisies[e] || {})[d] || {}, s = x.s || 'dispo', q = soucis(t, e, d).dur, nr = nonRespecte(t, e, d), pb = q.some(m => !/^absent|^« pas de garde/.test(m)), a = [t[d].J === e || t[d].N === e ? 'G' : '', j.salle === e ? 'S' : '', (j.consult || []).includes(e) ? 'C' : ''].join('') || ((t[Engine.addDays(d, -1)] || {}).N === e ? 'r' : '');
         return `<td class="pa-i" data-e="${esc(e)}"><button class="st-${s} ${pb ? 'pb' : nr ? 'nr nr-' + nr[0] : ''} ${foc && foc !== e ? 'flou' : ''}" title="${esc(i.nom)} : ${esc(STATUTS[s].label)}${x.c ? ' — ' + esc(x.c) : ''}${nr ? ' — ' + esc(nr[1]) : ''}${pb ? ' — ' + esc(q.join(', ')) : ''}">${a || STATUTS[s].icon || ''}${x.c ? '<i></i>' : ''}</button></td>`; }).join('')}</tr>`; }).join('');
   document.body.classList.add('pa-on');
-  v.innerHTML = `${sousMenuAdmin()}
+  const html = `${sousMenuAdmin()}
   <aside class="pa-side"><b>Échanger ou remplacer</b><p>Clique sur un nom ou une case du planning : les choix s'affichent ici, et tu gardes le planning sous les yeux.</p></aside>
   <div class="pa-bar"><div class="row" style="gap:6px;flex-wrap:wrap">${[...new Set(p.jours.map(j => j.date.slice(0, 7)))].slice(0, 3).map(m => `<button class="btn soft sm" data-mo="${m}">${cap(MOIS_L[+m.slice(5) - 1])}</button>`).join('')}<button class="btn ghost sm" id="pa-u" ${pileA.length ? '' : 'disabled'}>↶ Annuler</button></div>
     ${aVoir.length ? `<details class="banner warn" style="margin:10px 0 0"><summary>${aVoir.length} point(s) à vérifier</summary>${aVoir.map(a => `<div class="small">${a.date ? dlabel(a.date) + ' : ' : ''}${esc(a.msg)}</div>`).join('')}</details>` : '<div class="banner" style="margin:10px 0 0;background:#dff0e6;color:#1d4d33">✓ Toutes les règles sont respectées</div>'}
@@ -2349,8 +2383,9 @@ function dessinerPlanAdmin() {
   <table class="pa"><colgroup><col class="c1"><col><col><col>${I.map(() => '<col class="c5">').join('')}</colgroup><thead>
     <tr><th colspan="4" class="pa-c"><button id="pa-p">${plus ? 'Moins de compteurs' : 'Plus de compteurs'}</button></th>${I.map(i => `<th><button class="avatar ${foc === i.email ? 'foc' : ''}" data-fo="${esc(i.email)}" style="background:${esc(i.couleur)}" aria-label="Ne voir que ${esc(i.nom)}">${esc(i.nom.slice(0, 3))}</button></th>`).join('')}</tr>
     ${lignes.map(([k, l]) => { const V = I.map(i => D[i.email][k]), egal = ['gardes', 'ven', 'dim'].includes(k), mx = Math.max(...V), mn = Math.min(...V); return `<tr><th colspan="4" class="pa-c">${l}</th>${I.map((i, n) => `<td class="${egal && mx > mn ? V[n] === mx ? 'hi' : V[n] === mn ? 'lo' : '' : ''}">${valC(D[i.email], k)}</td>`).join('')}</tr>`; }).join('')}
-    <tr class="pa-h"><th>Date</th><th>Salle</th><th>Consult.</th><th>Garde</th><th colspan="${I.length}">Souhaits et absences</th></tr></thead><tbody>${rows}</tbody></table>`;
-  scrollTo(0, y); if ($('.top')) document.documentElement.style.setProperty('--toph', $('.top').offsetHeight + 'px'); marquerSel();
+    <tr class="pa-h"><th>Date</th><th>Salle</th><th>Consult.</th><th>Garde</th><th colspan="${I.length}">Souhaits et absences</th></tr></thead><tbody>${rows}</tbody></table>${journalHTML()}`;
+  if (v.querySelector('.pa')) { const n = v.cloneNode(false); n.innerHTML = html; fusion(v, n); } else v.innerHTML = html;
+  scrollTo(0, S.yRep || y); S.yRep = 0; if ($('.top')) document.documentElement.style.setProperty('--toph', $('.top').offsetHeight + 'px'); marquerSel();
   lierSousMenu(); $('#pa-u').onclick = annulerDernier; $('#pa-p').onclick = () => { S.paPlus = !S.paPlus; dessinerPlanAdmin(); };
   document.querySelectorAll('[data-fo]').forEach(b => b.onclick = () => { S.paFoc = S.paFoc === b.dataset.fo ? '' : b.dataset.fo; dessinerPlanAdmin(); });
   document.querySelectorAll('[data-mo]').forEach(b => b.onclick = () => { const h = $('.pa thead').offsetHeight + $('.top').offsetHeight; scrollTo({ top: $('#pa-' + b.dataset.mo).getBoundingClientRect().top + scrollY - h, behavior: 'smooth' }); });
