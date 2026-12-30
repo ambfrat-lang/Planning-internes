@@ -352,6 +352,7 @@ details summary{cursor:pointer;padding:4px 0}
 .pa td.non button{opacity:.28}
 .pa-aide{background:#e8ebfb;border-radius:10px;padding:8px 10px;margin:0 0 8px}
 .pa-ech{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:30;display:flex;align-items:center;gap:10px;background:var(--card);border:2px solid var(--ink);border-radius:16px;padding:10px 12px;box-shadow:var(--shadow);font-size:14px;max-width:560px;margin:0 auto}.pa-ech>div{flex:1;line-height:1.4}.pa-ech span{color:var(--muted);font-size:13px}
+.mj{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.mj button{border:1px solid var(--line);background:#fff;border-radius:10px;min-height:44px;padding:6px 8px;font:600 13.5px inherit;font-family:inherit;cursor:pointer}.mj button:active{background:var(--accent-soft)}
 </style>
 </head>
 <body>
@@ -1576,7 +1577,7 @@ function installer() {
 }
 
 /* ---------------- Journal des rechargements (sur l'appareil) + retour au même endroit ---------------- */
-const VERSION_APPLI = 19;
+const VERSION_APPLI = 20;
 function noter(quoi) { try { const j = JSON.parse(localStorage.getItem('pl_journal') || '[]'); j.unshift([Date.now(), quoi]); localStorage.setItem('pl_journal', JSON.stringify(j.slice(0, 20))); } catch (e) {} }
 function journalHTML() {
   let j = []; try { j = JSON.parse(localStorage.getItem('pl_journal') || '[]'); } catch (e) {}
@@ -2089,6 +2090,7 @@ function dayModal(j) {
     ${peutPrendre(j) ? `<div style="margin-top:16px"><label class="f">Prendre cette garde</label><div class="row" style="gap:8px;flex-wrap:wrap">${btnsPrendre(j)}</div></div>` : ''}
     ${peutDesister(j) ? `<div style="margin-top:16px"><label class="f">Me désister</label><div class="row" style="gap:8px;flex-wrap:wrap">${btnsDesister(j)}</div></div>` : ''}
     ${mesPostes(j).length ? `<div style="margin-top:16px">${mesPostes(j).map(pp => `<button class="btn accent" style="width:100%;margin-bottom:8px" data-ech="${pp}">⇄ Échanger / céder ma ${esc(posteLabel(j.date, pp).toLowerCase())}</button>`).join('')}</div>` : ''}
+    ${demandables(j).length ? `<div style="margin-top:16px"><label class="f">Proposer un échange contre</label><div class="row" style="gap:8px;flex-wrap:wrap">${demandables(j).map(([e, p]) => `<button class="btn soft sm" data-dem="${esc(e)}" data-p="${p}">⇄ ${esc(posteLabel(j.date, p))} de ${esc(nomDe(e))}</button>`).join('')}</div></div>` : ''}
     ${isAdmin ? `<div style="margin-top:16px">
       <label class="f">Garde (${esc(Engine.TYPES[j.type].court)})</label><select id="mg" style="margin-bottom:12px">${opt(j.garde || j.jour)}</select>
       ${Engine.partageable(j.date, fer()) && moitiesOk() ? `<label class="row small" style="gap:8px;margin-bottom:8px"><input type="checkbox" id="mp" ${partage(j) ? 'checked' : ''}> Partager le dimanche : le nom ci-dessus fait le jour, celui-ci la nuit</label><select id="mn" class="${partage(j) ? '' : 'hidden'}" style="margin-bottom:12px">${opt(j.nuit)}</select>` : ''}
@@ -2098,6 +2100,7 @@ function dayModal(j) {
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-close>Fermer</button><button class="btn" id="sg">Enregistrer</button></div></div>`
     : '<div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn ghost" data-close>Fermer</button></div>'}`,
     m => { bindLibres(m, () => m.remove()); m.querySelectorAll('[data-ech]').forEach(b => b.onclick = () => { m.remove(); echangeModal(j.date, b.dataset.ech); });
+      m.querySelectorAll('[data-dem]').forEach(b => b.onclick = () => { m.remove(); echangeModal(j.date, b.dataset.p, b.dataset.dem); });
       if (!isAdmin) return;
       if ($('#mp', m)) $('#mp', m).onchange = e => $('#mn', m).classList.toggle('hidden', !e.target.checked);
       if (!S.ov) api('adminOverview').then(o => { S.ov = o; // absences et souhaits affichés dans les listes dès qu'ils sont chargés
@@ -2213,14 +2216,14 @@ function compteursHTML(p) {
 }
 
 /* --- État de travail et contrôle d'un changement --- */
-function souhaitsLus() { const o = S.ov; if (!o) return {}; if (S._sl !== o) { S._sl = o; S._sv = Engine.appliquerCommentaires(o.saisies); } return S._sv; }
+function souhaitsLus() { const o = S.ov; if (!o) return S._sm || (S._sm = Engine.appliquerCommentaires(Object.assign({}, S.equipe || {}, { [S.me.email]: S.saisies }))); if (S._sl !== o) { S._sl = o; S._sv = Engine.appliquerCommentaires(o.saisies); } return S._sv; }
 const souhaitDe = (e, d) => (souhaitsLus()[e] || {})[d] || { s: 'dispo' };
 const sansCs = e => (S.regles || []).some(r => r.actif !== false && (r.qui === e || r.qui === '*') && (r.type === 'bloc' || (r.type === 'pas_consult' && r.force !== 'souple')));
 function etatPlan() { const t = {}; S.planning.jours.forEach(j => t[j.date] = { g: j.garde || '', J: j.garde || j.jour || '', N: j.garde || j.nuit || '', s: j.salle, c: (j.consult || []).slice(), we: j.we }); return t; }
 /** Applique [{ date, poste, e }] sur une copie des jours touchés. */
 function avecChangements(t, chg) {
   const n = Object.assign({}, t);
-  chg.forEach(x => { const j = n[x.date] = Object.assign({}, n[x.date]); if (x.poste === 'GARDE') j.g = j.J = j.N = x.e; else if (x.poste === 'SALLE') j.s = x.e; else j.c = x.e ? [x.e] : []; });
+  chg.forEach(x => { const j = n[x.date] = Object.assign({}, n[x.date]); if (x.poste === 'GARDE') j.g = j.J = j.N = x.e; else if (x.poste === 'GARDE_J' || x.poste === 'GARDE_N') { j[x.poste.slice(-1)] = x.e; j.g = j.J === j.N ? j.J : ''; } else if (x.poste === 'SALLE') j.s = x.e; else j.c = x.e ? [x.e] : []; });
   return n;
 }
 /** Problèmes de l'interne e le jour d : { dur: impossibles, mou: à savoir }. */
@@ -2674,6 +2677,8 @@ function posteLabel(d, poste) {
 const posteTxt = (d, p) => `${posteLabel(d, p).toLowerCase()} du ${fd(d)}`;
 function postesDe(e, j) { const r = []; if (j.garde === e) r.push('GARDE'); if (j.jour === e) r.push('GARDE_J'); if (j.nuit === e) r.push('GARDE_N'); if (j.salle === e) r.push('SALLE'); if ((j.consult || []).includes(e)) r.push('CONSULT'); return r; }
 const mesPostes = j => (S.planning && (S.config.publie === 'oui' || S.me.role === 'admin') && j.date >= today()) ? postesDe(S.me.email, j) : [];
+/** Postes des collègues ce jour-là, que je peux demander en échange d'un des miens. */
+const demandables = j => actif() && j.date >= today() && postesAVenir(S.me.email).length ? S.internes.filter(i => i.email !== S.me.email).flatMap(i => postesDe(i.email, j).map(p => [i.email, p])) : [];
 const today = () => { const n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); };
 function affPlanning() {
   const a = { gardes: {}, salle: {}, consult: {}, moitie: {}, origine: {} };
@@ -2722,7 +2727,9 @@ const LIB_P = { '': '24 h', J: 'Jour', N: 'Nuit' };
 const btnsPrendre = (j, cls) => partiesLibres(j).map(p => `<button class="btn accent sm ${cls || ''}" data-pre="${j.date}" data-part="${p}" ${precheckPrendre(j.date, p).length ? 'disabled' : ''}>${j.type === 'nuit' ? 'Je la prends' : LIB_P[p]}</button>`).join('');
 const btnsDesister = (j, cls) => partiesA(j, S.me.email).map(p => `<button class="btn ghost sm ${cls || ''}" data-des="${j.date}" data-part="${p}">${j.type === 'nuit' ? 'Me désister' : LIB_P[p]}</button>`).join('');
 const echPourMoi = () => (S.echanges || []).filter(x => x.statut === 'proposé' && x.de !== S.me.email && (x.a === S.me.email || x.a === '*'));
+const FAM = [['GARDE', 'Gardes'], ['CONSULT', 'Consultations'], ['SALLE', 'Salle']];
 function renderEchanges() {
+  S._sm = null;
   const me = S.me.email, E = S.echanges || [];
   if (!S.planning) { $('#view').innerHTML = '<div class="card"><h2>Échanges</h2><p class="muted">Disponible une fois le planning publié.</p></div>'; return; }
   S.byDate = {}; S.planning.jours.forEach(j => S.byDate[j.date] = j);
@@ -2738,13 +2745,15 @@ function renderEchanges() {
   const poste = (d, p) => `<span class="ep"><b>${esc(posteLabel(d, p))}</b><small>${esc(cap(dlabel(d, true)))}</small></span>`;
   const carte = (x, actions) => {
     const pb = actions === 'repondre' ? precheck(Object.assign({}, x, { a: me })) : [];
+    let et = ''; if (actions === 'repondre') try { const n = avecChangements(etatPlan(), [{ date: x.date1, poste: x.poste1, e: me }].concat(x.date2 ? [{ date: x.date2, poste: x.poste2, e: x.de }] : []));
+      et = `<div class="small" style="margin-top:8px;line-height:1.9">Toi le ${esc(fd(x.date1))} ${puces(situation(n, me, x.date1, x.poste1))}${x.date2 ? `<br>${esc(nomDe(x.de))} le ${esc(fd(x.date2))} ${puces(situation(n, x.de, x.date2, x.poste2))}` : ''}</div>`; } catch (e) {}
     return `<div class="ec">
       <div class="ec-who">${av(x.de)}<b>${esc(nm(x.de))}</b><span class="muted small">${x.date2 ? 'propose un échange avec' : 'cède à'}</span>${x.a === '*' ? '<b>tout le monde</b>' : av(x.a) + '<b>' + esc(nm(x.a)) + '</b>'}</div>
       <div class="ec-body">
         <div><small class="muted">${x.de === me ? 'Tu donnes' : esc(nomDe(x.de)) + ' donne'}</small>${poste(x.date1, x.poste1)}</div>
         ${x.date2 ? `<div class="ec-arrow">⇄</div><div><small class="muted">${x.de === me ? 'Tu reçois' : 'contre'}</small>${poste(x.date2, x.poste2)}</div>` : '<div class="ec-arrow">→</div><div><small class="muted">contrepartie</small><span class="ep"><b>Aucune</b><small>simple cession</small></span></div>'}
       </div>
-      ${x.message ? `<div class="ech-msg">« ${esc(x.message)} »</div>` : ''}
+      ${et}${x.message ? `<div class="ech-msg">« ${esc(x.message)} »</div>` : ''}
       ${pb.length ? `<div class="ech-warn">⚠ Pas possible pour toi : ${esc(pb.join(' ; '))}</div>` : ''}
       ${actions === 'repondre' ? `<div class="row" style="justify-content:flex-end">${x.a === '*' ? '' : `<button class="btn ghost sm" data-ref="${x.id}">Refuser</button>`}<button class="btn accent sm" data-acc="${x.id}" ${pb.length ? 'disabled' : ''}>${x.a === '*' ? 'Je la prends' : 'Accepter'}</button></div>` : ''}
       ${actions === 'annuler' ? `<div class="row" style="justify-content:flex-end"><button class="btn ghost sm" data-ann="${x.id}">Annuler ma proposition</button></div>` : ''}
@@ -2761,15 +2770,17 @@ function renderEchanges() {
     ${libres.length ? libres.map(j => { const ps = partiesLibres(j), pbs = ps.map(p => precheckPrendre(j.date, p)), pb = pbs.every(x => x.length) ? pbs[0] : []; return `<div class="fl"><div>${poste(j.date, 'GARDE')}${j.desiste ? `<small class="muted">Désistement : ${esc(nm(j.desiste))}</small>` : ''}${partage(j) ? `<small class="muted">${esc(gardeTxt(j))}</small>` : ''}${pb.length ? `<div class="ech-warn">Pas possible pour toi : ${esc(pb.join(' ; '))}</div>` : ''}</div><div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${btnsPrendre(j)}</div></div>`; }).join('') : '<p class="muted small ec-vide">Aucune garde vacante pour le moment.</p>'}</div>
   ${bloc('Mes propositions en attente', 'Tant que personne n\'a accepté, tu peux annuler.', miens, 'annuler', 'Tu n\'as rien proposé.')}
   <div class="card ec-new"><h2>Proposer un échange</h2>
-    <p class="muted small" style="margin:2px 0 10px">Choisis un de tes jours. Tu pourras le céder à tout le monde ou l'échanger contre un jour d'un collègue. L'appli bloque tout échange qui casse un repos de garde ou un jour posé.</p>
-    <div class="row"><select id="mj" style="flex:1">${mesJours.length ? mesJours.map(x => `<option value="${x.d}|${x.p}">${esc(posteLabel(x.d, x.p))} — ${esc(dlabel(x.d, true))}</option>`).join('') : '<option value="">Aucun jour à venir</option>'}</select>
-    <button class="btn" id="mjgo" ${mesJours.length ? '' : 'disabled'}>Proposer</button></div></div>
+    <p class="muted small" style="margin:2px 0 10px">Touche un de tes jours : tu verras qui est dispo, absent, en repos de garde ou travaille le lendemain. Pour demander le jour d'un collègue, touche-le dans l'onglet Planning.</p>
+    ${mesJours.length ? `<div class="pf" id="mjf">${FAM.map(([k, l]) => `<button data-f="${k}">${l} (${mesJours.filter(x => x.p.startsWith(k)).length})</button>`).join('')}</div><div class="mj" id="mj"></div>` : '<p class="muted small ec-vide">Aucun jour à venir.</p>'}</div>
   <div class="card"><h2>Mes vendredis et dimanches <span class="ecount">${mesFac.length}</span></h2>
     <p class="muted small" style="margin:2px 0 10px">Tu peux te désister sans trouver de remplaçant${moitiesOk() ? ', pour les 24 h du dimanche, le jour ou la nuit' : ''}.</p>
     ${mesFac.length ? mesFac.map(j => `<div class="fl"><div>${poste(j.date, 'GARDE')}</div><div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${btnsDesister(j)}</div></div>`).join('') : '<p class="muted small ec-vide">Tu n\'as pas de garde facultative à venir.</p>'}</div>
   ${bloc('Entre les autres', 'Propositions en cours entre deux collègues, pour information.', autres, '', 'Aucune.')}
   <div class="card"><h2>Historique <span class="ecount">${hist.length}</span></h2>${hist.length ? hist.map(x => `<div class="ech-l h"><div class="small">${av(x.de)} <b>${esc(nm(x.de))}</b>${x.a ? ' → ' + esc(nm(x.statut === 'accepté' && x.a === '*' ? x.pris : x.a)) : ''} : ${esc(posteTxt(x.date1, x.poste1))}${x.date2 ? ' ⇄ ' + esc(posteTxt(x.date2, x.poste2)) : ''}</div><span class="ebadge ${ST[x.statut] ? ST[x.statut][0] : ''}">${ST[x.statut] ? ST[x.statut][1] : esc(x.statut)}</span></div>`).join('') : '<p class="muted small ec-vide">Aucun échange terminé.</p>'}</div>`;
-  if ($('#mjgo')) $('#mjgo').onclick = () => { const [d, p] = $('#mj').value.split('|'); if (d) echangeModal(d, p); };
+  const mesBoutons = f => { S.mjf = f; document.querySelectorAll('#mjf [data-f]').forEach(b => b.classList.toggle('on', b.dataset.f === f));
+    $('#mj').innerHTML = mesJours.filter(x => x.p.startsWith(f)).map(x => `<button data-d="${x.d}" data-p="${x.p}">${esc(jourCourt(x.d, x.p))}</button>`).join('') || '<p class="muted small ec-vide">Aucun jour à venir.</p>';
+    $('#mj').querySelectorAll('button').forEach(b => b.onclick = () => echangeModal(b.dataset.d, b.dataset.p)); };
+  if ($('#mj')) { document.querySelectorAll('#mjf [data-f]').forEach(b => b.onclick = () => mesBoutons(b.dataset.f)); mesBoutons(S.mjf || 'GARDE'); }
   bindEchanges();
   bindLibres($('#view'));
 }
@@ -2785,36 +2796,84 @@ function bindEchanges() {
   document.querySelectorAll('[data-ref]').forEach(b => b.onclick = () => go(b, 'echangeRepondre', { id: b.dataset.ref, accepter: false }, 'Proposition refusée'));
   document.querySelectorAll('[data-ann]').forEach(b => b.onclick = () => go(b, 'echangeAnnuler', { id: b.dataset.ann }, 'Proposition annulée'));
 }
-function echangeModal(date, poste) {
-  const me = S.me.email, autres = S.internes.filter(i => i.email !== me);
-  const postesCollegue = e => S.planning.jours.filter(j => j.date >= today()).flatMap(j => postesDe(e, j).map(p => ({ d: j.date, p })));
-  const m = modal(`<h2 style="font-size:22px">Échanger ou céder</h2>
-    <p class="muted small" style="margin:4px 0 12px">Ta ${esc(posteTxt(date, poste))}</p>
-    <label class="f">Avec qui ?</label>
-    <select id="ea"><option value="*">Tout le monde (le premier qui accepte la prend)</option>${autres.map(i => `<option value="${esc(i.email)}">${esc(i.nom)}</option>`).join('')}</select>
-    <div id="ectr" style="margin-top:12px"></div>
-    <label class="f" style="margin-top:12px">Message (facultatif)</label><input type="text" id="em" maxlength="200" placeholder="Ex. : mariage d'un ami ce jour-là">
-    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-close>Annuler</button><button class="btn" id="es">Envoyer</button></div>`);
-  const draw = () => {
-    const a = $('#ea', m).value;
-    $('#es', m).disabled = false;
-    if (a === '*') { $('#ectr', m).innerHTML = '<div class="banner">Proposée à tous, sans contrepartie : le premier interne disponible qui accepte la prend.</div>'; return; }
-    const l = postesCollegue(a);
-    const pc = (d2, p2) => precheck({ de: me, a, date1: date, poste1: poste, date2: d2, poste2: p2 });
-    $('#ectr', m).innerHTML = `<label class="f">En échange de</label><select id="e2"><option value="">Rien — je lui cède ma ${esc(posteLabel(date, poste).toLowerCase())}</option>${l.map(x => { const k = pc(x.d, x.p).length;
-      return `<option value="${x.d}|${x.p}" ${k ? 'disabled' : ''}>Sa ${esc(posteTxt(x.d, x.p))}${k ? ' — incompatible' : ''}</option>`; }).join('')}</select><div id="ewarn"></div>`;
-    const upd = () => { const v = $('#e2', m).value; const pb = v ? pc(...v.split('|')) : pc('', ''); $('#ewarn', m).innerHTML = pb.length ? `<div class="ech-warn">⚠ ${esc(pb.join(' ; '))}</div>` : ''; $('#es', m).disabled = !!pb.length; };
-    $('#e2', m).onchange = upd; upd();
+/* --- Proposer un échange en sélectionnant : disponibilité de chacun affichée pour chaque date --- */
+/** Situation de l'interne e s'il prend ce poste (t = planning après l'échange) : [texte, couleur, bloquant]. */
+function situation(t, e, d, poste) {
+  const j = t[d], v = t[Engine.addDays(d, -1)], n = t[Engine.addDays(d, 1)], x = souhaitDe(e, d), g = poste.startsWith('GARDE'), soir = g && poste !== 'GARDE_J', r = [];
+  if (x.s === 'indispo' || (x.j && (!g || (j.we && poste !== 'GARDE_N')))) r.push(['Absent', 'tg-ab', 1]);
+  if (g && x.s === 'pas_garde') r.push(['Pas de garde', 'tg-pg', 1]);
+  if (v && v.N === e) r.push(['Repos de garde', 'tg-ab', 1]);
+  if (poste === 'CONSULT' && sansCs(e)) r.push(['Ne fait pas de consultation', 'tg-ab', 1]);
+  if (poste !== 'SALLE' && j.s === e) r.push(['En salle ce jour', 'tg-ev', poste === 'CONSULT']);
+  if (poste !== 'CONSULT' && j.c.includes(e)) r.push(['En consultation ce jour', 'tg-ev', poste === 'SALLE']);
+  if (!g && (j.J === e || j.N === e)) r.push(['De garde ce jour', 'tg-ev', 0]);
+  if (soir && n) {
+    const w = n.s === e ? 'salle' : n.c.includes(e) ? 'consultation' : n.J === e || n.N === e ? 'garde' : '';
+    if (w) r.push([`Travaille le lendemain (${w})`, 'tg-ab', 1]);
+    if (souhaitDe(e, Engine.addDays(d, 1)).s === 'indispo') r.push(['Absent le lendemain', 'tg-ev', 0]);
+  }
+  if (x.s === 'eviter') r.push(['Jour à éviter', 'tg-ev', 0]);
+  if ((g && x.s === 'souhait') || (poste === 'CONSULT' && x.s === 'consult')) r.push(['Souhaité', 'tg-ok', 0]);
+  const J = S.planning.jours.find(y => y.date === d); if (J && J.codes[e] === 'O') r.push(['Semaine off', 'tg-ev', 0]);
+  return r.some(y => y[2]) ? r : [['Dispo', 'tg-di', 0]].concat(r);
+}
+const puces = l => l.map(x => `<span class="tgs ${x[1]}">${esc(x[0])}</span>`).join('');
+/** Mon poste M { d, p } proposé au collègue a, contre son poste L { d, p } ou rien : situation de chacun. */
+function etudeEch(M, a, L, t) {
+  const me = S.me.email, n = avecChangements(t, [{ date: M.d, poste: M.p, e: a }].concat(L ? [{ date: L.d, poste: L.p, e: me }] : []));
+  const lui = situation(n, a, M.d, M.p), moi = L ? situation(n, me, L.d, L.p) : [];
+  return { a, M, L, lui, moi, ko: lui.concat(moi).some(x => x[2]), note: lui.concat(moi).filter(x => x[1] === 'tg-ev').length };
+}
+const postesAVenir = e => S.planning.jours.filter(j => j.date >= today()).flatMap(j => postesDe(e, j).map(p => ({ d: j.date, p })));
+const jourCourt = (d, p) => `${fd(d)} · ${p === 'SALLE' ? 'salle' : p === 'CONSULT' ? 'consult.' : p === 'GARDE_J' ? 'jour' : p === 'GARDE_N' || S.planning.jours.find(j => j.date === d).type === 'nuit' ? 'nuit' : '24\u00a0h'}`;
+const avatarDe = e => `<span class="avatar" style="width:24px;height:24px;font-size:10px;background:${esc(couleurDe(e))}">${esc(initials(nomDe(e)))}</span>`;
+/** Fenêtre de sélection. e = interne à qui appartient le poste choisi : moi (je le propose) ou un collègue (je le demande). */
+function echangeModal(date, poste, e) {
+  const me = S.me.email; e = e || me; S._sm = null;
+  const mien = e === me, F = { d: date, p: poste }, t = etatPlan(), autres = S.internes.filter(i => i.email !== me), fam = p => p.slice(0, 5);
+  const L = (mien ? autres.flatMap(i => postesAVenir(i.email).map(x => [F, i.email, x])) : postesAVenir(me).map(x => [x, e, F])).filter(([M, , x]) => M.d !== x.d).map(([M, a, x]) => {
+    const o = etudeEch(M, a, x, t), V = mien ? x : M, h = k => (S.planning.jours.find(j => j.date === k.d).we ? 1 : 0);
+    o.V = V; o.meme = fam(V.p) === fam(poste); o.note = o.note * 10 + (h(V) === h(F) ? 0 : 15) + Math.abs(Date.parse(V.d) - Date.parse(date)) / 6048e5; return o; }).sort((x, y) => x.note - y.note);
+  const cede = mien ? autres.map(i => etudeEch(F, i.email, null, t)) : [];
+  const ligne = o => `<div class="pe ${o.ko ? 'ko' : ''}"><div class="pe-t">${mien ? avatarDe(o.a) + `<b>${esc(nomDe(o.a))}</b>` : ''}<${mien ? 'span' : 'b'}>${esc(jourCourt(o.V.d, o.V.p))}</${mien ? 'span' : 'b'}></div>
+    <div class="pe-s"><div>${esc(nomDe(o.a))} le ${esc(fd(o.M.d))} ${puces(o.lui)}</div><div>Toi le ${esc(fd(o.L.d))} ${puces(o.moi)}</div></div>${o.ko ? '' : `<button class="btn accent sm" data-ch="${L.indexOf(o)}">Choisir</button>`}</div>`;
+  let q = '', tout = false;
+  const m = modal(`<div class="pm-h"><div><small class="muted">${mien ? 'Je propose' : 'Je demande à ' + esc(nomDe(e))}</small><h2 style="font-size:20px">${esc(cap(posteTxt(date, poste)))}</h2></div><button class="x" data-close aria-label="Fermer">✕</button></div>
+    ${mien ? `<h3 class="sub">Qui peut la prendre ce jour-là ?</h3>${cede.map((o, k) => `<div class="pe ${o.ko ? 'ko' : ''}"><div class="pe-t">${avatarDe(o.a)}<b>${esc(nomDe(o.a))}</b></div><div class="pe-s">${puces(o.lui)}</div>${o.ko ? '' : `<button class="btn ghost sm" data-ce="${k}">Céder</button>`}</div>`).join('')}
+    <button class="btn soft sm" style="margin-top:10px" id="etous">Céder à tout le monde (premier qui accepte)</button>` : ''}
+    <h3 class="sub" style="margin-top:18px">${mien ? 'Échanger contre' : 'Contre un de mes jours'}</h3>
+    ${mien ? `<div class="pf"><button class="on" data-pf="">Tous</button>${autres.map(i => `<button data-pf="${esc(i.email)}">${esc(i.nom)}</button>`).join('')}</div>` : ''}
+    <label class="row small pm-e"><input type="checkbox" id="etout"> Voir aussi les autres types de poste</label>
+    ${poste === 'SALLE' ? '<p class="small muted" style="margin:0 0 6px">L\'échange porte sur ce seul jour, pas sur toute la semaine de salle.</p>' : ''}
+    <div id="el"></div>
+    ${poste.startsWith('GARDE') && !S.ov && S.config.visibilite !== 'tout' ? '<p class="small muted" style="margin:10px 0 0">Les « pas de garde » des autres ne sont pas affichés ici : ils sont vérifiés à l\'envoi.</p>' : ''}`);
+  const dessiner = () => {
+    const l = L.filter(o => (!q || o.a === q) && (tout || o.meme)), ok = l.filter(o => !o.ko), ko = l.filter(o => o.ko);
+    $('#el', m).innerHTML = (ok.map(ligne).join('') || '<p class="small muted">Aucun échange possible avec ces critères.</p>') + (ko.length ? `<details><summary class="small muted">Voir les ${ko.length} jours impossibles et pourquoi</summary>${ko.map(ligne).join('')}</details>` : '');
+    $('#el', m).querySelectorAll('[data-ch]').forEach(b => b.onclick = () => envoyerProp(L[+b.dataset.ch]));
   };
-  $('#ea', m).onchange = draw; draw();
-  $('#es', m).onclick = async () => {
-    const a = $('#ea', m).value, v = $('#e2', m) ? $('#e2', m).value : '';
-    const data = { a, date1: date, poste1: poste, message: $('#em', m).value.trim() };
-    if (v) { const [d2, p2] = v.split('|'); data.date2 = d2; data.poste2 = p2; }
-    $('#es', m).disabled = true;
-    try { S.echanges = await api('echangeProposer', data); m.remove(); toast(a === '*' ? 'Proposée à tout le monde' : 'Proposition envoyée à ' + nomDe(a)); render(); }
-    catch (e) { $('#es', m).disabled = false; $('#ewarn', m) ? $('#ewarn', m).innerHTML = `<div class="ech-warn">⚠ ${esc(e.message)}</div>` : toast(e.message); }
-  };
+  m.querySelectorAll('[data-pf]').forEach(b => b.onclick = () => { q = b.dataset.pf; m.querySelectorAll('[data-pf]').forEach(c => c.classList.toggle('on', c === b)); dessiner(); });
+  $('#etout', m).onchange = x => { tout = x.target.checked; dessiner(); };
+  m.querySelectorAll('[data-ce]').forEach(b => b.onclick = () => envoyerProp(cede[+b.dataset.ce]));
+  if (mien) $('#etous', m).onclick = () => envoyerProp({ a: '*', M: F, L: null });
+  dessiner();
+}
+/** Récapitulatif, message facultatif, puis envoi : rien ne change au planning tant que l'autre n'a pas accepté. */
+function envoyerProp(o) {
+  const { a, M, L } = o, data = { a, date1: M.d, poste1: M.p }; if (L) { data.date2 = L.d; data.poste2 = L.p; }
+  const pb = a === '*' ? [] : precheck(Object.assign({ de: S.me.email }, data)), nom = a === '*' ? 'tout le monde' : nomDe(a);
+  modal(`<h2 style="font-size:20px">${L ? 'Proposer cet échange' : 'Proposer de céder'} à ${esc(nom)}</h2>
+    <p style="margin:10px 0 4px">Tu donnes : <b>${esc(posteTxt(M.d, M.p))}</b></p>${o.lui ? `<div class="small">${esc(nom)} : ${puces(o.lui)}</div>` : ''}
+    <p style="margin:10px 0 4px">Tu reçois : <b>${L ? esc(posteTxt(L.d, L.p)) : 'rien en échange'}</b></p>${L ? `<div class="small">Toi : ${puces(o.moi)}</div>` : ''}
+    <label class="f" style="margin-top:14px">Message (facultatif)</label><input type="text" id="em" maxlength="200" placeholder="Ex. : mariage d'un ami ce jour-là">
+    <div id="ewarn">${pb.length ? `<div class="ech-warn">⚠ ${esc(pb.join(' ; '))}</div>` : ''}</div>
+    <p class="small muted" style="margin:10px 0 0">Le planning ne change que si la proposition est acceptée.</p>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-close>Retour</button><button class="btn" id="es" ${pb.length ? 'disabled' : ''}>Envoyer</button></div>`, m => {
+    $('#es', m).onclick = async () => {
+      $('#es', m).disabled = true; data.message = $('#em', m).value.trim();
+      try { S.echanges = await api('echangeProposer', data); document.querySelectorAll('.modal').forEach(x => x.remove()); toast(a === '*' ? 'Proposée à tout le monde' : 'Proposition envoyée à ' + nom); render(); }
+      catch (e) { $('#es', m).disabled = false; $('#ewarn', m).innerHTML = `<div class="ech-warn">⚠ ${esc(e.message)}</div>`; }
+    }; });
 }
 function inviteLink(code) { return location.origin + location.pathname + '#invite=' + (code || ''); }
 function irow(i) {
